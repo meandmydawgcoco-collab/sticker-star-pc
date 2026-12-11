@@ -1,0 +1,43 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Paper Mario: Sticker Star Remaster PC",
+  "repo": "meandmydawgcoco-collab/sticker-star-pc",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your own decrypted dump of the European 3DS game (.cia or .3ds), title 00040000000A5F00.",
+      "formats": [{ "type": "file", "extensions": ["cia", "3ds", "cci", "cxi"] }]
+    }
+  ],
+  "prepare": {
+    "program": ["zakuro.exe"],
+    "args": ["--recompile", "{input:game}"],
+    "label": "Recompiling the game's code for your PC (about 20 minutes, once)",
+    "done": ["{config}/3dsrecomp/00040000000A5F00.dll"],
+    "options": [
+      {
+        "id": "zig",
+        "label": "Download the Zig compiler if this PC has none",
+        "note": "About 50 MB, only when no C compiler (gcc or clang) is found. Zig is free and open source.",
+        "os": ["windows"],
+        "args": ["--download-compiler"]
+      }
+    ]
+  },
+  "start": {
+    "program": ["zakuro.exe"],
+    "args": ["--fullscreen", "{input:game}"]
+  },
+  "saves": ["{config}/zakuro/user/savedata/00040000000A5F00"],
+  "folders": {
+    "logs": [{ "path": "{config}/zakuro" }],
+    "mods": [{ "path": "{config}/zakuro/mods/00040000000A5F00" }],
+    "backups": [{ "path": "{config}/zakuro/backups/00040000000A5F00" }]
+  },
+  "actions": [
+    { "id": "logs", "label": "Zakuro's folder", "help": "Settings, save states, remaster options and logs.", "open": "logs" },
+    { "id": "mods", "label": "Mods folder", "help": "Put a texture pack in textures and game file mods in romfs. Both can be turned off in the game's Remaster menu.", "open": "mods" },
+    { "id": "backups", "label": "Save backups", "help": "The game's saves, copied at every start (Save backups in the Remaster menu).", "open": "backups" }
+  ]
+}

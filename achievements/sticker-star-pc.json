@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "game": "sticker-star-pc",
+  "source": "events",
+  "console": "3ds",
+  "versions": ">=0.1.0",
+  "achievements": [
+    {"id": 1, "title": "Festival Crasher", "description": "Wake up in Decalburg after the Sticker Fest goes wrong.", "points": 5, "type": "progression", "event": "decalburg"},
+    {"id": 2, "title": "Paper Cut", "description": "Win a battle.", "points": 5, "type": "progression", "event": "first_win"},
+    {"id": 3, "title": "Not a Scratch", "description": "Win a battle with a Perfect bonus.", "points": 10, "event": "perfect"},
+    {"id": 4, "title": "Royal Rumble", "description": "Beat a boss.", "points": 10, "type": "progression", "event": "first_boss"},
+    {"id": 5, "title": "Sand in Your Shoes", "description": "Reach World 2.", "points": 10, "type": "progression", "event": "world2"},
+    {"id": 6, "title": "Into the Woods", "description": "Reach World 3.", "points": 10, "type": "progression", "event": "world3"},
+    {"id": 7, "title": "Cold Feet", "description": "Reach World 4.", "points": 10, "type": "progression", "event": "world4"},
+    {"id": 8, "title": "Into the Jungle", "description": "Reach World 5.", "points": 25, "type": "progression", "event": "world5"},
+    {"id": 9, "title": "Bowser's Doorstep", "description": "Reach World 6.", "points": 25, "type": "progression", "event": "world6"},
+    {"id": 10, "title": "Sticker Star", "description": "See the ending.", "points": 50, "type": "win", "event": "ending"},
+    {"id": 11, "title": "Sticker Savvy", "description": "Win 25 battles.", "points": 10, "event": "wins_25"},
+    {"id": 12, "title": "Battle-Scarred Paper", "description": "Win 100 battles.", "points": 25, "event": "wins_100"},
+    {"id": 13, "title": "Pocket Change", "description": "Hold 999 coins.", "points": 10, "event": "coins_999"},
+    {"id": 14, "title": "Big Heart", "description": "Reach 100 max HP.", "points": 25, "event": "hp_100"},
+    {"id": 15, "title": "On a Roll", "description": "Win 10 battles in a row without running away or losing.", "points": 10, "bonus": true, "event": "streak_10"},
+    {"id": 16, "title": "Seasoned Paper", "description": "Reach level 10 (Level-ups on).", "points": 10, "bonus": true, "event": "level_10"}
+  ]
+}

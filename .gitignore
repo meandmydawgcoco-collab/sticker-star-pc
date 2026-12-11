@@ -1,0 +1,46 @@
+# ---- NEVER commit game data or anything generated from it ----
+# BRING YOUR OWN GAME: your dump stays on your PC
+dumps/
+*.3ds
+*.cci
+*.cxi
+*.cia
+*.app
+*.bin
+*.ips
+*.bps
+*.sav
+*.state
+*.png
+romfs/
+exefs/
+textures/
+# keys / console-unique files
+boot9*.bin
+aes_keys.txt
+seeddb.bin
+# recompiler output (translated game code)
+generated/
+*.c
+*.h
+*.so
+*.dll
+*.dylib
+*.hints
+
+# ---- build folders ----
+# Zakuro as scripts/build-zakuro.ps1 downloads and builds it
+zakuro/
+# release zips, built locally and uploaded to GitHub Releases
+dist/
+*.log
+target/
+*.exe
+*.o
+*.obj
+*.zip
+
+# ---- editor / OS clutter ----
+.vscode/
+.DS_Store
+Thumbs.db
