@@ -13,7 +13,7 @@ dumped from your own 3DS with GodMode9.
    After that, every click goes straight to playing.
 
 Controls: your controller works like the 3DS's buttons.
-  X held, while playing ...... Remaster menu: options, cheats, progress, display, save states
+  Left stick click, playing .. Remaster menu: options, cheats, progress, display, save states
   F2 (keyboard) .............. the same menu (arrows, Enter, Q/E for tabs, Esc to close)
   Esc or the Home button ..... Zakuro's menu
   F11 ........................ full screen on / off

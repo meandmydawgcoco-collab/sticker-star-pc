@@ -943,7 +943,7 @@ index 2fac461..689857c 100644
                      // then how the eyes show, and the right eye's place
                      let Some((_, right)) = crop(2) else { continue };
 diff --git a/crates/zakuro-gpu/src/lib.rs b/crates/zakuro-gpu/src/lib.rs
-index 2b4a1e9..64ef05e 100644
+index 2b4a1e9..5fbd9d0 100644
 --- a/crates/zakuro-gpu/src/lib.rs
 +++ b/crates/zakuro-gpu/src/lib.rs
 @@ -20,11 +20,12 @@ pub mod shader;
@@ -960,6 +960,15 @@ index 2b4a1e9..64ef05e 100644
  pub use renderer::{DrawCall, Renderer, RendererKind, SoftwareRenderer};
  #[cfg(feature = "vulkan")]
  pub use device::SharedDevice;
+@@ -670,7 +671,7 @@ impl Gpu {
+         let kept = title.and_then(raster::hardware::pipeline_cache);
+         let mut hardware = match device {
+             Some(device) => raster::hardware::Hardware::with_device(device, true, kept)?,
+-            None => raster::hardware::Hardware::with_device(std::sync::Arc::new(raster::hardware::own_device()?), false, kept)?,
++            None => raster::hardware::Hardware::with_device(std::sync::Arc::new(raster::hardware::own_device()?), std::env::var_os("ZAKURO_DIRECT").is_some(), kept)?,
+         };
+         let scale = hardware.set_scale(scale);
+         let shaded = if hardware.shades() { "" } else { ", vertices shaded on the CPU," };
 @@ -1087,6 +1088,36 @@ impl Gpu {
      /// kept out of write_internal, where every write paid for the stack a draw needs
      #[inline(never)]
@@ -998,10 +1007,10 @@ index 2b4a1e9..64ef05e 100644
              self.prepare_shaders();
              let handed = raster::hand_out(
 diff --git a/crates/zakuro-gpu/src/pack.rs b/crates/zakuro-gpu/src/pack.rs
-index d454dc0..6d1c4c8 100644
+index d454dc0..2158dc9 100644
 --- a/crates/zakuro-gpu/src/pack.rs
 +++ b/crates/zakuro-gpu/src/pack.rs
-@@ -69,12 +69,25 @@ const MAX_SIZE: u32 = 8192;
+@@ -69,12 +69,30 @@ const MAX_SIZE: u32 = 8192;
  impl Pack {
      /// the pack in dir, none when it holds no picture
      pub fn open(dir: &Path) -> Option<Pack> {
@@ -1020,14 +1029,19 @@ index d454dc0..6d1c4c8 100644
 +            let before = files.len();
 +            files.retain(|path| {
 +                let top = path.strip_prefix(dir).ok().and_then(|inside| inside.components().next()).map(|part| part.as_os_str().to_string_lossy().to_lowercase());
-+                !top.is_some_and(|top| left_out.iter().any(|name| name.to_lowercase() == top))
++                let file = path.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
++                // a top folder by its name, or one picture by the start of its file's (tex1_WxH_HASH)
++                !left_out.iter().any(|name| {
++                    let name = name.to_lowercase();
++                    if name.starts_with("tex1_") { file.starts_with(&name) } else { top.as_deref() == Some(name.as_str()) }
++                })
 +            });
 +            log::info!("texture pack: {} pictures left out ({})", before - files.len(), left_out.join(", "));
 +        }
          // the pack.json at the top, or for a pack put in w/ the folders around it (like its title id's) the one nearest the top
          let top = dir.join("pack.json");
          let nested = files.iter().filter(|path| path.file_name().is_some_and(|name| name == "pack.json")).min_by_key(|path| path.components().count());
-@@ -132,7 +145,15 @@ impl Pack {
+@@ -132,7 +150,15 @@ impl Pack {
              Hashing::Bytes => Hashing::Rows,
              Hashing::Rows => Hashing::Bytes,
          };
@@ -1044,7 +1058,7 @@ index d454dc0..6d1c4c8 100644
      }
  }
  
-@@ -847,6 +868,24 @@ mod tests {
+@@ -847,6 +873,27 @@ mod tests {
          assert!(Pack::open(&dir).is_none());
      }
  
@@ -1063,18 +1077,216 @@ index d454dc0..6d1c4c8 100644
 +        let mut kept: Vec<u64> = Pack::open_without(&dir, &["STICKER"]).unwrap().materials.keys().copied().collect();
 +        kept.sort();
 +        assert_eq!(kept, vec![0xBB, 0xCC]);
++        let mut kept: Vec<u64> = Pack::open_without(&dir, &["tex1_8x8_00000000000000BB"]).unwrap().materials.keys().copied().collect();
++        kept.sort();
++        assert_eq!(kept, vec![0xAA, 0xCC], "one picture by its name");
 +        std::fs::remove_dir_all(&dir).unwrap();
 +    }
 +
      /// a pack put in w/ its title id's folder around it (how packs come) still gets its pack.json read,
      /// and a link back up doesn't get gone round
      #[test]
+diff --git a/crates/zakuro-gpu/src/raster/hardware.rs b/crates/zakuro-gpu/src/raster/hardware.rs
+index 617c3c5..d5e3dda 100644
+--- a/crates/zakuro-gpu/src/raster/hardware.rs
++++ b/crates/zakuro-gpu/src/raster/hardware.rs
+@@ -37,6 +37,9 @@ use hasher::{QuickMap, QuickSet};
+ 
+ mod hasher;
+ 
++/// where the console's main memory starts (physical), what's below is VRAM and the like
++const FCRAM_START: u32 = 0x2000_0000;
++
+ const SHADE_SPIRV: &[u8] = include_bytes!("../../shaders/shade.vert.spv");
+ const VERTEX_SPIRV: &[u8] = include_bytes!("../../shaders/raster.vert.spv");
+ const FRAGMENT_SPIRV: &[u8] = include_bytes!("../../shaders/raster.frag.spv");
+@@ -4400,6 +4403,12 @@ impl Hardware {
+             self.upright_image(target, true)?;
+         }
+         self.submit()?;
++        // a picture made a texture in main memory (Sticker Star's Paperize snapshot of the screen): the title may
++        // draw w/ it right away, from memory, so it's written back now; left to arrive later, the first draws
++        // showed what was there b4 (another place's snapshot, or garbage)
++        if t.output_tiled && t.output >= FCRAM_START {
++            self.write_back(memory, vec![target])?;
++        }
+         Ok(true)
+     }
+ 
+diff --git a/crates/zakuro-gpu/src/shader/batch.rs b/crates/zakuro-gpu/src/shader/batch.rs
+index 16ff335..be497dc 100644
+--- a/crates/zakuro-gpu/src/shader/batch.rs
++++ b/crates/zakuro-gpu/src/shader/batch.rs
+@@ -66,6 +66,7 @@ pub(super) type Triangle = [[Vec4; OUTPUT_REGISTERS]; 3];
+ pub(super) struct Emitters {
+     slot: [usize; LANES],
+     completes: [bool; LANES],
++    inverted: [bool; LANES],
+     slots: [Triangle; LANES],
+     pub(super) triangles: [Vec<Triangle>; LANES],
+ }
+@@ -75,6 +76,7 @@ impl Emitters {
+         Emitters {
+             slot: [0; LANES],
+             completes: [false; LANES],
++            inverted: [false; LANES],
+             slots: [[[[0.0; 4]; OUTPUT_REGISTERS]; 3]; LANES],
+             triangles: std::array::from_fn(|_| Vec::new()),
+         }
+@@ -164,8 +166,8 @@ fn emit(batch: &Batch, program: &Program, active: u8, emitters: &mut Emitters) {
+     }
+     for lane in (0..LANES).filter(|lane| active & (1 << lane) != 0) {
+         if emitters.completes[lane] {
+-            let triangle = emitters.slots[lane];
+-            emitters.triangles[lane].push(triangle);
++            let [a, b, c] = emitters.slots[lane];
++            emitters.triangles[lane].push(if emitters.inverted[lane] { [b, a, c] } else { [a, b, c] });
+         }
+     }
+ }
+@@ -220,6 +222,7 @@ fn execute(
+                     for lane in (0..LANES).filter(|lane| active & (1 << lane) != 0) {
+                         emitters.slot[lane] = slot;
+                         emitters.completes[lane] = completes;
++                        emitters.inverted[lane] = op.instruction.emit_inverted();
+                     }
+                 }
+                 pc += 1;
+diff --git a/crates/zakuro-gpu/src/shader/isa.rs b/crates/zakuro-gpu/src/shader/isa.rs
+index 8716500..2229bcf 100644
+--- a/crates/zakuro-gpu/src/shader/isa.rs
++++ b/crates/zakuro-gpu/src/shader/isa.rs
+@@ -200,6 +200,12 @@ impl Instruction {
+         (self.0 >> 23) & 1 != 0
+     }
+ 
++    /// setemit, whether the triangle the next emit completes is wound the other way (its first two vertices swapped)
++    /// a quad's two triangles out of one strip of emits face the same way like that
++    pub fn emit_inverted(self) -> bool {
++        (self.0 >> 22) & 1 != 0
++    }
++
+     // flow control
+ 
+     /// (destination, instruction count)
+diff --git a/crates/zakuro-gpu/src/shader/jit.rs b/crates/zakuro-gpu/src/shader/jit.rs
+index 8752c66..9b2f305 100644
+--- a/crates/zakuro-gpu/src/shader/jit.rs
++++ b/crates/zakuro-gpu/src/shader/jit.rs
+@@ -134,6 +134,7 @@ pub(super) struct Emitted {
+     outputs: u16,
+     slot: [usize; LANES],
+     completes: [bool; LANES],
++    inverted: bool,
+     slots: [Triangle; LANES],
+     triangles: [Vec<Triangle>; LANES],
+ }
+@@ -144,6 +145,7 @@ impl Emitted {
+             outputs,
+             slot: [0; LANES],
+             completes: [false; LANES],
++            inverted: false,
+             slots: [[[[0.0; 4]; OUTPUT_REGISTERS]; 3]; LANES],
+             triangles: std::array::from_fn(|_| Vec::new()),
+         }
+@@ -185,7 +187,9 @@ extern "C" fn set_emit(context: *mut Context, slot: u32, completes: u32) {
+     // safe, same as in floor, and emitted is the caller's for as long as the program runs, or none
+     let Some(emitted) = (unsafe { (*context).emitted.as_mut() }) else { return };
+     emitted.slot = [slot as usize; LANES];
+-    emitted.completes = [completes != 0; LANES];
++    // bit 0 the emit completes a triangle, bit 1 it's wound the other way
++    emitted.completes = [completes & 1 != 0; LANES];
++    emitted.inverted = completes & 2 != 0;
+ }
+ 
+ extern "C" fn emit(context: *mut Context) {
+@@ -193,13 +197,15 @@ extern "C" fn emit(context: *mut Context) {
+     let (outputs, emitted) = unsafe { (&(*context).outputs, (*context).emitted.as_mut()) };
+     let Some(emitted) = emitted else { return };
+     let written = emitted.outputs;
++    let inverted = emitted.inverted;
+     let lanes = emitted.slots.iter_mut().zip(&mut emitted.triangles).zip(emitted.slot.iter().zip(&emitted.completes));
+     for (lane, ((slots, triangles), (&slot, &completes))) in lanes.enumerate() {
+         for register in (0..OUTPUT_REGISTERS).filter(|register| written & (1 << register) != 0) {
+             slots[slot][register] = std::array::from_fn(|component| outputs[register][component][lane]);
+         }
+         if completes {
+-            triangles.push(*slots);
++            let [a, b, c] = *slots;
++            triangles.push(if inverted { [b, a, c] } else { [a, b, c] });
+         }
+     }
+ }
+@@ -1000,7 +1006,8 @@ impl<'a, 'b, 'c> Compiler<'a, 'b, 'c> {
+         match op.opcode {
+             OpCode::SetEmit => {
+                 let slot = self.builder.ins().iconst(types::I32, instruction.emit_vertex().min(2) as i64);
+-                let completes = self.builder.ins().iconst(types::I32, instruction.emit_primitive() as i64);
++                let completes = (instruction.emit_primitive() as i64) | (instruction.emit_inverted() as i64) << 1;
++                let completes = self.builder.ins().iconst(types::I32, completes);
+                 self.builder.ins().call(self.helpers.set_emit, &[self.context, slot, completes]);
+             }
+             OpCode::Emit => {
+diff --git a/crates/zakuro-gpu/src/shader/mod.rs b/crates/zakuro-gpu/src/shader/mod.rs
+index 01dc563..366cda6 100644
+--- a/crates/zakuro-gpu/src/shader/mod.rs
++++ b/crates/zakuro-gpu/src/shader/mod.rs
+@@ -433,6 +433,7 @@ pub struct Emitter {
+     slots: [[Vec4; OUTPUT_REGISTERS]; 3],
+     slot: usize,
+     completes_primitive: bool,
++    inverted: bool,
+     /// finished triangles, as each vertex's output registers
+     pub triangles: Vec<[[Vec4; OUTPUT_REGISTERS]; 3]>,
+ }
+@@ -794,13 +795,15 @@ fn execute(unit: &ShaderUnit, program: &Program, state: &mut ShaderState, mut em
+                 if let Some(emitter) = emitter.as_deref_mut() {
+                     emitter.slot = instruction.emit_vertex().min(2);
+                     emitter.completes_primitive = instruction.emit_primitive();
++                    emitter.inverted = instruction.emit_inverted();
+                 }
+             }
+             OpCode::Emit => {
+                 if let Some(emitter) = emitter.as_deref_mut() {
+                     emitter.slots[emitter.slot] = state.output;
+                     if emitter.completes_primitive {
+-                        emitter.triangles.push(emitter.slots);
++                        let [a, b, c] = emitter.slots;
++                        emitter.triangles.push(if emitter.inverted { [b, a, c] } else { [a, b, c] });
+                     }
+                 }
+             }
+@@ -1986,4 +1989,24 @@ mod tests {
+         assert_eq!(b[0], [11.0, 2.0, 0.0, 1.0]);
+         assert_eq!(c[0], [1.0, 2.0, 0.0, 1.0]);
+     }
++
++    /// setemit's bit 22 winds the triangle it completes the other way, its first two vertices swapped
++    /// (Sticker Star's damage numbers are quads like that, w/ culling on the 2nd half went missing w/o it)
++    #[test]
++    fn a_geometry_shader_can_wind_a_triangle_the_other_way() {
++        let setemit = |slot: u32, primitive: bool, inverted: bool| (0x2B << 26) | (slot << 24) | ((primitive as u32) << 23) | ((inverted as u32) << 22);
++        let emit = 0x2A << 26;
++        let mov = 0x13 << 26; // mov o0, v0
++        let add = 1 << 7; // add o0, v0, v1
++        let program = [setemit(0, false, false), mov, emit, setemit(1, false, false), add, emit, setemit(2, true, true), mov, emit, 0x22 << 26];
++        let unit = unit_with(&program, &[IDENTITY]);
++        let mut state = ShaderState::new();
++        state.input[0] = [1.0, 2.0, 0.0, 1.0];
++        state.input[1] = [10.0, 0.0, 0.0, 0.0];
++        let mut emitter = Emitter::default();
++        run_geometry(&unit, &mut state, &mut emitter);
++        let [a, b, _] = emitter.triangles[0];
++        assert_eq!(a[0], [11.0, 2.0, 0.0, 1.0]);
++        assert_eq!(b[0], [1.0, 2.0, 0.0, 1.0]);
++    }
+ }
 diff --git a/crates/zakuro-gpu/src/widescreen.rs b/crates/zakuro-gpu/src/widescreen.rs
 new file mode 100644
-index 0000000..4061d6e
+index 0000000..e53d9b0
 --- /dev/null
 +++ b/crates/zakuro-gpu/src/widescreen.rs
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,154 @@
 +//! widescreen for games that never had it: the top screen's 3D drawn wider, so a 16:9 top screen shows more of the
 +//! scene instead of stretching it
 +//!
@@ -1101,6 +1313,11 @@ index 0000000..4061d6e
 +pub fn set_aspect(aspect: f32) {
 +    let aspect = if aspect > CONSOLE_ASPECT + 0.01 { aspect } else { 0.0 };
 +    ASPECT.store(aspect.to_bits(), Ordering::Relaxed);
++}
++
++/// the top screen's shape while widescreen is on, width over height
++pub fn wide_aspect() -> Option<f32> {
++    aspect()
 +}
 +
 +fn aspect() -> Option<f32> {
@@ -1441,7 +1658,7 @@ index 0000000..55dde36
 +    }
 +}
 diff --git a/crates/zakuro/src/gamepad.rs b/crates/zakuro/src/gamepad.rs
-index 8547446..555c3ce 100644
+index 8547446..949ad38 100644
 --- a/crates/zakuro/src/gamepad.rs
 +++ b/crates/zakuro/src/gamepad.rs
 @@ -18,6 +18,8 @@ pub struct Gamepads {
@@ -1500,6 +1717,37 @@ index 8547446..555c3ce 100644
          let mut pressed = Vec::new();
          let reports = self.pro.reports();
          if let Some(gilrs) = &mut self.gilrs {
+@@ -85,7 +118,7 @@ impl Gamepads {
+                 continue;
+             }
+             for (button, bound) in self.buttons.map() {
+-                if pad.is_pressed(bound) {
++                if pad.is_pressed(bound) || trigger_pulled(&pad, bound) {
+                     state.buttons.set(button, true);
+                 }
+             }
+@@ -165,3 +198,21 @@ mod tests {
+         assert_eq!((applied.circle_x, applied.circle_y, applied.touch), (1.0, 0.0, Some((1, 2))));
+     }
+ }
++
++/// a trigger pulled past halfway: some controllers (the ROG Ally's own, w/o a known layout) give their triggers only
++/// as an analog value, or as the Z axes, and never as a press
++fn trigger_pulled(pad: &gilrs::Gamepad, bound: Button) -> bool {
++    let axis = match bound {
++        Button::LeftTrigger2 => Axis::LeftZ,
++        Button::RightTrigger2 => Axis::RightZ,
++        _ => return false,
++    };
++    let (value, z) = (pad.button_data(bound).map_or(0.0, |data| data.value()), pad.value(axis));
++    let pulled = value > 0.5 || z > 0.5;
++    // said once, for working out a controller that doesn't do what's expected
++    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++    if (pulled || pad.is_pressed(bound)) && !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
++        log::info!("{}: {bound:?} pulled, pressed {}, value {value:.2}, axis {z:.2}", pad.name(), pad.is_pressed(bound));
++    }
++    pulled
++}
 diff --git a/crates/zakuro/src/games/mod.rs b/crates/zakuro/src/games/mod.rs
 new file mode 100644
 index 0000000..c6224c1
@@ -1517,10 +1765,10 @@ index 0000000..c6224c1
 +}
 diff --git a/crates/zakuro/src/games/sticker_star.rs b/crates/zakuro/src/games/sticker_star.rs
 new file mode 100644
-index 0000000..7726d34
+index 0000000..a7fdb75
 --- /dev/null
 +++ b/crates/zakuro/src/games/sticker_star.rs
-@@ -0,0 +1,2032 @@
+@@ -0,0 +1,2822 @@
 +//! Paper Mario: Sticker Star (Europe, 00040000000A5F00), the remaster's own part for it
 +//!
 +//! where things are: in the save data, the same 9904 bytes as a pm4_N.bin save file, kept in memory while playing.
@@ -1824,9 +2072,23 @@ index 0000000..7726d34
 +        default: 1,
 +    },
 +    Choice {
++        key: "target",
++        label: "Choose target",
++        note: "In battle, LT / RT (ZL / ZR) picks which enemy your stickers go for, before or after you pick them: the game's red marker moves to it. Stickers that hit several enemies still hit them all. Off: the game picks the front enemy.",
++        choices: &["Off", "On"],
++        default: 1,
++    },
++    Choice {
++        key: "minimap",
++        label: "Mini map (test)",
++        note: "A proof of concept: a small map in the top right corner while exploring, drawing where Mario's walked in the room and a red dot where he is. It starts fresh in each room and hides in battles.",
++        choices: &["Off", "On"],
++        default: 0,
++    },
++    Choice {
 +        key: "block_cue",
 +        label: "Block cue",
-+        note: "A quick shine over Mario when it's time to press B (A) for a counter. Each enemy's attack is learned the first time it hits you, so the shine shows from its next attack on (remembered between plays).",
++        note: "A gold shine on Mario's glove just before an enemy's hit: press B (A) when it's brightest for a counter. It works from an enemy's first attack when the enemy comes over to Mario; attacks from afar (throws) get it from their second time on.",
 +        choices: &["Off", "On"],
 +        default: 1,
 +    },
@@ -1928,13 +2190,47 @@ index 0000000..7726d34
 +    Choice { key: "c_maxhp", label: "Max HP", note: "Max HP set high. Turning it off keeps what it set.", choices: &["Off", "100", "175"], default: 0 },
 +    Choice { key: "c_coins", label: "Max coins", note: "Coins kept at 9,999.", choices: &["Off", "On"], default: 0 },
 +    Choice {
++        key: "c_warp",
++        label: "Warp to a level",
++        note: "For testing: your progress so far is written to the save file you're playing as standing on that level, and the game starts again: pick the same file, Continue, and Mario's on the level on the map (A goes in). The save files are backed up first.",
++        choices: &WARP_LABELS,
++        default: 0,
++    },
++    Choice {
 +        key: "c_pages",
 +        label: "Full album",
 +        note: "The album's pages at the most (the CTRPF list's 18 pages code). Not tried in a game far along yet.",
 +        choices: &["Off", "On"],
 +        default: 0,
 +    },
++    Choice { key: "g_jump", label: "Give sticker: Jumps", note: "Pick a sticker and it goes in your album, wherever it fits. Out of battle only.", choices: &G_JUMP_LABELS, default: 0 },
++    Choice { key: "g_hammer", label: "Give sticker: Hammers", note: "Pick a sticker and it goes in your album, wherever it fits. Out of battle only.", choices: &G_HAMMER_LABELS, default: 0 },
++    Choice { key: "g_boot", label: "Give sticker: Boots, tails and hats", note: "Pick a sticker and it goes in your album, wherever it fits. Out of battle only.", choices: &G_BOOT_LABELS, default: 0 },
++    Choice { key: "g_flower", label: "Give sticker: Flowers", note: "Pick a sticker and it goes in your album, wherever it fits. Out of battle only.", choices: &G_FLOWER_LABELS, default: 0 },
++    Choice { key: "g_pow", label: "Give sticker: POW Blocks and shells", note: "Pick a sticker and it goes in your album, wherever it fits. Out of battle only.", choices: &G_POW_LABELS, default: 0 },
++    Choice { key: "g_mush", label: "Give sticker: Mushrooms", note: "Pick a sticker and it goes in your album, wherever it fits. Out of battle only.", choices: &G_MUSH_LABELS, default: 0 },
++    Choice { key: "g_leaf", label: "Give sticker: Leaves and enemy items", note: "Pick a sticker and it goes in your album, wherever it fits. Out of battle only.", choices: &G_LEAF_LABELS, default: 0 },
++    Choice { key: "g_thing", label: "Give sticker: Things", note: "Pick a sticker and it goes in your album, wherever it fits. Out of battle only.", choices: &G_THING_LABELS, default: 0 },
 +];
++
++/// the Give sticker cheat: a row a family, each sticker its id (its record in kdm_item_data) and its English name
++const G_JUMP: [(u16, &str); 27] = [(0x0F, "Worn-Out Jump"), (0x10, "Jump"), (0x11, "Shiny Jump"), (0x12, "Flashy Jump"), (0x13, "Iron Jump"), (0x14, "Shiny Iron Jump"), (0x15, "Flashy Iron Jump"), (0x16, "Big Shiny Iron Jump"), (0x17, "Megaflash Iron Jump"), (0x18, "Big Shiny Jump"), (0x19, "Megaflash Jump"), (0x1A, "Hopslipper"), (0x1B, "Shiny Hopslipper"), (0x1C, "Flashy Hopslipper"), (0x1D, "Big Shiny Hopslipper"), (0x1E, "Megaflash Hopslipper"), (0x1F, "Flashy Infinijump"), (0x20, "Big Shiny Infinijump"), (0x21, "Megaflash Infinijump"), (0x22, "Line Jump"), (0x23, "Shiny Line Jump"), (0x24, "Flashy Line Jump"), (0x25, "Big Shiny Line Jump"), (0x26, "Megaflash Line Jump"), (0x27, "Flashy Clone Jump"), (0x28, "Big Shiny Clone Jump"), (0x29, "Megaflash Clone Jump")];
++const G_JUMP_LABELS: [&str; 28] = ["Pick one", "Worn-Out Jump", "Jump", "Shiny Jump", "Flashy Jump", "Iron Jump", "Shiny Iron Jump", "Flashy Iron Jump", "Big Shiny Iron Jump", "Megaflash Iron Jump", "Big Shiny Jump", "Megaflash Jump", "Hopslipper", "Shiny Hopslipper", "Flashy Hopslipper", "Big Shiny Hopslipper", "Megaflash Hopslipper", "Flashy Infinijump", "Big Shiny Infinijump", "Megaflash Infinijump", "Line Jump", "Shiny Line Jump", "Flashy Line Jump", "Big Shiny Line Jump", "Megaflash Line Jump", "Flashy Clone Jump", "Big Shiny Clone Jump", "Megaflash Clone Jump"];
++const G_HAMMER: [(u16, &str); 30] = [(0x2A, "Worn-Out Hammer"), (0x2B, "Hammer"), (0x2C, "Shiny Hammer"), (0x2D, "Flashy Hammer"), (0x2E, "Big Shiny Hammer"), (0x2F, "Megaflash Hammer"), (0x30, "Eekhammer"), (0x31, "Shiny Eekhammer"), (0x32, "Flashy Eekhammer"), (0x33, "Big Shiny Eekhammer"), (0x34, "Megaflash Eekhammer"), (0x35, "Hurlhammer"), (0x36, "Shiny Hurlhammer"), (0x37, "Flashy Hurlhammer"), (0x38, "Big Shiny Hurlhammer"), (0x39, "Megaflash Hurlhammer"), (0x3A, "Slaphammer"), (0x3B, "Shiny Slaphammer"), (0x3C, "Flashy Slaphammer"), (0x3D, "Big Shiny Slaphammer"), (0x3E, "Megaflash Slaphammer"), (0x3F, "Baahammer"), (0x40, "Big Shiny Baahammer"), (0x41, "Megaflash Baahammer"), (0x42, "Burnhammer"), (0x43, "Big Shiny Burnhammer"), (0x44, "Megaflash Burnhammer"), (0x45, "Chillhammer"), (0x46, "Big Shiny Chillhammer"), (0x47, "Megaflash Chillhammer")];
++const G_HAMMER_LABELS: [&str; 31] = ["Pick one", "Worn-Out Hammer", "Hammer", "Shiny Hammer", "Flashy Hammer", "Big Shiny Hammer", "Megaflash Hammer", "Eekhammer", "Shiny Eekhammer", "Flashy Eekhammer", "Big Shiny Eekhammer", "Megaflash Eekhammer", "Hurlhammer", "Shiny Hurlhammer", "Flashy Hurlhammer", "Big Shiny Hurlhammer", "Megaflash Hurlhammer", "Slaphammer", "Shiny Slaphammer", "Flashy Slaphammer", "Big Shiny Slaphammer", "Megaflash Slaphammer", "Baahammer", "Big Shiny Baahammer", "Megaflash Baahammer", "Burnhammer", "Big Shiny Burnhammer", "Megaflash Burnhammer", "Chillhammer", "Big Shiny Chillhammer", "Megaflash Chillhammer"];
++const G_BOOT: [(u16, &str); 9] = [(0x5A, "Super Boot"), (0x5B, "Shiny Super Boot"), (0x5C, "Tail"), (0x5D, "Shiny Tail"), (0x5E, "Frog Suit"), (0x5F, "Shiny Frog Suit"), (0x60, "Spike Helmet"), (0x61, "Shiny Spike Helmet"), (0x62, "Flashy Spike Helmet")];
++const G_BOOT_LABELS: [&str; 10] = ["Pick one", "Super Boot", "Shiny Super Boot", "Tail", "Shiny Tail", "Frog Suit", "Shiny Frog Suit", "Spike Helmet", "Shiny Spike Helmet", "Flashy Spike Helmet"];
++const G_FLOWER: [(u16, &str); 6] = [(0x63, "Fire Flower"), (0x64, "Shiny Fire Flower"), (0x65, "Flashy Fire Flower"), (0x66, "Ice Flower"), (0x67, "Shiny Ice Flower"), (0x68, "Flashy Ice Flower")];
++const G_FLOWER_LABELS: [&str; 7] = ["Pick one", "Fire Flower", "Shiny Fire Flower", "Flashy Fire Flower", "Ice Flower", "Shiny Ice Flower", "Flashy Ice Flower"];
++const G_POW: [(u16, &str); 6] = [(0x69, "POW Block"), (0x6A, "Shiny POW Block"), (0x6B, "Flashy POW Block"), (0x6C, "Shell"), (0x6D, "Shiny Shell"), (0x6E, "Flashy Shell")];
++const G_POW_LABELS: [&str; 7] = ["Pick one", "POW Block", "Shiny POW Block", "Flashy POW Block", "Shell", "Shiny Shell", "Flashy Shell"];
++const G_MUSH: [(u16, &str); 6] = [(0x6F, "Mushroom"), (0x70, "Shiny Mushroom"), (0x71, "Flashy Mushroom"), (0x72, "Big 1-Up"), (0x73, "Big Shiny 1-Up"), (0x74, "Poison Mushroom")];
++const G_MUSH_LABELS: [&str; 7] = ["Pick one", "Mushroom", "Shiny Mushroom", "Flashy Mushroom", "Big 1-Up", "Big Shiny 1-Up", "Poison Mushroom"];
++const G_LEAF: [(u16, &str); 12] = [(0x75, "Leaf"), (0x76, "Shiny Leaf"), (0x77, "Secret Door"), (0x78, "Snowball"), (0x79, "Spike Ball"), (0x7A, "Barrel"), (0x7B, "Spanner"), (0x7C, "Bone"), (0x7D, "Boomerang"), (0x7E, "Bomb"), (0x7F, "Sombrero"), (0x80, "Throwing Star")];
++const G_LEAF_LABELS: [&str; 13] = ["Pick one", "Leaf", "Shiny Leaf", "Secret Door", "Snowball", "Spike Ball", "Barrel", "Spanner", "Bone", "Boomerang", "Bomb", "Sombrero", "Throwing Star"];
++const G_THING: [(u16, &str); 64] = [(0x82, "Scissors"), (0x83, "Tailor's Shears"), (0x84, "Sewing Clippers"), (0x85, "Barber's Scissors"), (0x86, "Tape"), (0x87, "Drawing Pin"), (0x88, "Stapler"), (0x89, "Fan"), (0x8A, "Paper Fan"), (0x8B, "Bellows"), (0x8C, "Matches"), (0x8D, "Lighter"), (0x8E, "Cat o' Luck"), (0x8F, "Watering Can"), (0x90, "Kettle"), (0x91, "Tap"), (0x92, "Goat"), (0x93, "Guitar"), (0x94, "Violin"), (0x95, "Trumpet"), (0x96, "Square Can"), (0x97, "Drum"), (0x98, "Basin"), (0x99, "Shaved Ice"), (0x9A, "Air Conditioner"), (0x9B, "Fridge"), (0x9C, "Newspaper"), (0x9D, "Toy Bat"), (0x9E, "Baseball Bat"), (0x9F, "Mini Vacuum"), (0xA0, "Upright Vacuum"), (0xA1, "Vacuum"), (0xA2, "Torch"), (0xA3, "Searchlight"), (0xA4, "Light Bulb"), (0xA5, "Fish Hook"), (0xA6, "Hairdryer"), (0xA7, "High Heel"), (0xA8, "Pool Ball"), (0xA9, "Curling Stone"), (0xAA, "Bowling Ball"), (0xAB, "D-Cell Battery"), (0xAC, "Watch Battery"), (0xAD, "Car Battery"), (0xAE, "Magnifying Glass"), (0xAF, "Turkey"), (0xB0, "Rubber Ducky"), (0xB1, "Cake"), (0xB2, "Powder Puff"), (0xB3, "Sponge"), (0xB4, "Car Sponge"), (0xB5, "Pocket Watch"), (0xB6, "Bed"), (0xB7, "Pillow"), (0xB8, "Four-Poster Bed"), (0xB9, "Pneumatic Drill"), (0xBA, "Mobile Phone"), (0xBB, "Balloon"), (0xBC, "Fizzy Drink"), (0xBD, "Water Pistol"), (0xBE, "Oven"), (0xBF, "Radiator"), (0xC0, "Trophy"), (0xC1, "Stereo")];
++const G_THING_LABELS: [&str; 65] = ["Pick one", "Scissors", "Tailor's Shears", "Sewing Clippers", "Barber's Scissors", "Tape", "Drawing Pin", "Stapler", "Fan", "Paper Fan", "Bellows", "Matches", "Lighter", "Cat o' Luck", "Watering Can", "Kettle", "Tap", "Goat", "Guitar", "Violin", "Trumpet", "Square Can", "Drum", "Basin", "Shaved Ice", "Air Conditioner", "Fridge", "Newspaper", "Toy Bat", "Baseball Bat", "Mini Vacuum", "Upright Vacuum", "Vacuum", "Torch", "Searchlight", "Light Bulb", "Fish Hook", "Hairdryer", "High Heel", "Pool Ball", "Curling Stone", "Bowling Ball", "D-Cell Battery", "Watch Battery", "Car Battery", "Magnifying Glass", "Turkey", "Rubber Ducky", "Cake", "Powder Puff", "Sponge", "Car Sponge", "Pocket Watch", "Bed", "Pillow", "Four-Poster Bed", "Pneumatic Drill", "Mobile Phone", "Balloon", "Fizzy Drink", "Water Pistol", "Oven", "Radiator", "Trophy", "Stereo"];
++const GIVE: [(&str, &[(u16, &str)]); 8] = [("g_jump", &G_JUMP), ("g_hammer", &G_HAMMER), ("g_boot", &G_BOOT), ("g_flower", &G_FLOWER), ("g_pow", &G_POW), ("g_mush", &G_MUSH), ("g_leaf", &G_LEAF), ("g_thing", &G_THING)];
 +
 +const STATS: &[(&str, &str)] = &[
 +    ("wins", "Battles won"),
@@ -2022,7 +2318,13 @@ index 0000000..7726d34
 +    timed_block(remaster, system, facts);
 +    pack_notices(remaster);
 +    run_mash(remaster, system, facts);
++    run_follows_mash(remaster, system);
 +    block_cue(remaster, system, facts);
++    choose_target(remaster, system, facts);
++    warp(remaster, system, facts);
++    give(remaster, system, facts);
++    widen_view(remaster, system);
++    minimap(remaster, system, facts);
 +    keep_hold(remaster, system, facts);
 +    keep_basics(remaster, system, facts);
 +    skip_intro(remaster, system, facts);
@@ -2108,10 +2410,10 @@ index 0000000..7726d34
 +// the timed block: a single A press in the last frames before a hit, seen as the save's HP going down in battle
 +
 +/// how many frames before the hit the press (of A, B on an Xbox pad) can be for a counter: the game's own guard
-+/// takes a press 4 to 15 frames before the HP goes down, the counter most of that (a seventh of a second), holding
++/// takes a press 4 to 15 frames before the HP goes down, the counter 4 to 16 (a fifth of a second), holding
 +/// it on after counts the same. a later or earlier press is the game's own block, or none
-+const BLOCK_WINDOW: i64 = 13;
-+const BLOCK_LATEST: i64 = 5;
++const BLOCK_WINDOW: i64 = 16;
++const BLOCK_LATEST: i64 = 4;
 +/// and no other press this long before it (no mashing)
 +const BLOCK_CLEAN: i64 = 30;
 +/// how long a block keeps the HP up, past the game's count down
@@ -2122,10 +2424,13 @@ index 0000000..7726d34
 +const UNITS_FROM: u32 = 0x0800_0000;
 +const UNITS_LEN: usize = 0x200_0000;
 +/// what the units found are called by: Mario's and an enemy's type, which really are where the game made them
-+/// on the heap (they move from one start to the next); an enemy's is always Mario's plus ENEMY_AFTER_MARIO
++/// on the heap (they move from one start to the next); an enemy's is a whole number of ENEMY_AFTER_MARIO past Mario's
 +const MARIO_UNIT: u32 = 1;
 +const ENEMY_UNIT: u32 = 2;
++/// how far apart two types are in the game's table (Goomba is one past Mario, Bowser Jr. sixteen)
 +const ENEMY_AFTER_MARIO: u32 = 0x378;
++/// the most types past Mario an enemy's can be
++const ENEMY_TYPES: u32 = 400;
 +
 +#[derive(Clone, Copy, Debug)]
 +struct Unit {
@@ -2160,8 +2465,12 @@ index 0000000..7726d34
 +                && w(at + 16) <= 999
 +        })
 +        .collect();
-+    // Mario's type is the one some record's is ENEMY_AFTER_MARIO past
-+    let Some(mario) = records.iter().map(|&at| w(at)).find(|&class| records.iter().any(|&other| w(other) == class.wrapping_add(ENEMY_AFTER_MARIO))) else {
++    // the types are entries in one table, Mario's first: an enemy's is a whole number of entries past his
++    let enemy_of = |mario: u32, class: u32| {
++        let past = class.wrapping_sub(mario);
++        past != 0 && past % ENEMY_AFTER_MARIO == 0 && past / ENEMY_AFTER_MARIO <= ENEMY_TYPES
++    };
++    let Some(mario) = records.iter().map(|&at| w(at)).find(|&class| records.iter().any(|&other| enemy_of(class, w(other)))) else {
 +        return Vec::new();
 +    };
 +    records
@@ -2169,7 +2478,7 @@ index 0000000..7726d34
 +        .filter_map(|at| {
 +            let class = match w(at) {
 +                class if class == mario => MARIO_UNIT,
-+                class if class == mario.wrapping_add(ENEMY_AFTER_MARIO) => ENEMY_UNIT,
++                class if enemy_of(mario, class) => ENEMY_UNIT,
 +                _ => return None,
 +            };
 +            Some(Unit { at: UNITS_FROM + at as u32, class, attack: w(at + 8), hp: w(at + 12), max: w(at + 16) })
@@ -2258,8 +2567,8 @@ index 0000000..7726d34
 +}
 +
 +/// shown on a block, and on a block that hit back (the player's own pictures)
-+pub const BLOCKED: &[u8] = include_bytes!("sticker_star_blocked.png");
-+pub const COUNTERED: &[u8] = include_bytes!("sticker_star_countered.png");
++pub static BLOCKED: &[u8] = include_bytes!("sticker_star_blocked.png");
++pub static COUNTERED: &[u8] = include_bytes!("sticker_star_countered.png");
 +
 +/// on Hard, a hit Mario takes costs 1 more HP (2 on Very hard), once per hit, never the last point
 +fn hit_harder(remaster: &mut Remaster, system: &mut System, frame: i64, hp: i64) {
@@ -2451,28 +2760,35 @@ index 0000000..7726d34
 +    (0x66, "Ice Flower"),
 +];
 +
-+/// puts a small sticker where a used one was (its cell free since) or on an empty page, false when there's no room
++/// how big each sticker is on an album page, in 25s (2 small, 3 middle, 4 large; the game's kdm_item_data), 0 not one
++const STICKER_SIZE: [u8; 194] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 3, 4, 3, 4, 2, 2, 2, 3, 4, 2, 3, 4, 2, 2, 2, 3, 4, 2, 3, 4, 2, 2, 2, 2, 3, 4, 2, 2, 2, 3, 4, 2, 2, 2, 3, 4, 2, 2, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 2, 2, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 4, 2, 3, 2, 3, 4, 4, 3, 2, 3, 4, 4, 2, 4, 3, 4, 4, 3, 2, 2, 4, 3, 2, 3, 4, 2, 3, 4, 2, 3, 4, 3, 4, 2, 4, 3, 4, 2, 3, 4, 3, 2, 4, 2, 3, 4, 4, 2, 3, 4, 4, 3, 2, 4, 4, 2, 4, 2, 3, 4, 2, 4, 3];
++/// an album page, in the same units as a sticker's place (its top left corner)
++const PAGE_WIDE: i16 = 250;
++const PAGE_HIGH: i16 = 150;
++
++fn album_size(id: u16) -> i16 {
++    i16::from(STICKER_SIZE.get(usize::from(id & 0x3FFF)).copied().filter(|&n| n > 0).unwrap_or(2)) * 25
++}
++
++/// puts a sticker on the first page w/ room for it: a free entry and a spot it covers no other sticker on,
++/// false when there's none
 +fn give_sticker(system: &mut System, id: u16) -> bool {
 +    let mut save = vec![0u8; SAVE_SIZE];
 +    if !read(system, 0, &mut save) {
 +        return false;
 +    }
-+    let pages = pages_in(&save);
-+    let all: Vec<(u32, Slot)> = (0..pages).flat_map(|page| slots_in(&save, page).into_iter().map(move |slot| (page, slot))).collect();
-+    let free_cell = all.iter().find(|(page, slot)| {
-+        slot.mark == GONE
-+            && slot.id & USED != 0
-+            && !all.iter().any(|(other, near)| other == page && near.there() && (near.x - slot.x).abs() < 50 && (near.y - slot.y).abs() < 50)
-+    });
-+    if let Some((_, slot)) = free_cell {
-+        let new = Slot { id, tilt: 0, mark: 0, ..*slot };
-+        write(system, new.at, &new.bytes());
-+        return true;
-+    }
-+    if let Some(page) = (0..pages).find(|&page| !slots_in(&save, page).iter().any(Slot::there)) {
-+        let at = ALBUM + page * PAGE_SIZE;
-+        write(system, at, &Slot { at, id, tilt: 0, mark: 0, x: 0, y: 0 }.bytes());
-+        return true;
++    let size = album_size(id);
++    for page in 0..pages_in(&save) {
++        let slots = slots_in(&save, page);
++        let Some(entry) = slots.iter().find(|slot| !slot.there()) else { continue };
++        let taken: Vec<(i16, i16, i16)> = slots.iter().filter(|slot| slot.there()).map(|slot| (slot.x, slot.y, album_size(slot.id))).collect();
++        let free = |x: i16, y: i16| taken.iter().all(|&(ox, oy, os)| x + size <= ox || ox + os <= x || y + size <= oy || oy + os <= y);
++        let spot = (0..=(PAGE_WIDE - size) / 25).flat_map(|cx| (0..=(PAGE_HIGH - size) / 25).map(move |cy| (cx * 25, cy * 25))).find(|&(x, y)| free(x, y));
++        if let Some((x, y)) = spot {
++            let new = Slot { id, tilt: 0, mark: 0, x, y, ..*entry };
++            write(system, new.at, &new.bytes());
++            return true;
++        }
 +    }
 +    false
 +}
@@ -3140,6 +3456,80 @@ index 0000000..7726d34
 +    }
 +}
 +
++/// w/ the mash, the run's roll is taken out: battle_is_escape_success, the game's answer to "does this run get away",
++/// asked by btl_escape right after the roll, first goes through a few lines of Zakuro's that make a failed roll a
++/// good one (the roll's byte and "ran away" in the battle, as a good roll leaves them). the mash alone says then:
++/// too slow and the game's own script trips him and takes "ran away" back. w/o it, a good mash after a bad roll
++/// faded the battle black, hid Mario, and the battle went on (btl_escape's edit runs the mash on either roll)
++const ESCAPE_CHECK_AT: u32 = 0x0016_FBE8;
++/// what's there in the game: ldrsb r0, [r0, #0xc8], the roll's byte
++const ESCAPE_CHECK_WAS: u32 = 0xE1D0_0CD8;
++/// bl ESCAPE_CAVE_AT, which leaves r0 the battle (never 0, so the game's own next lines answer yes)
++const ESCAPE_CHECK_NOW: u32 = 0xEB00_0000 | ((ESCAPE_CAVE_AT.wrapping_sub(ESCAPE_CHECK_AT + 8) >> 2) & 0x00FF_FFFF);
++/// after Choose target's lines, in the zeros past the game's code
++const ESCAPE_CAVE_AT: u32 = 0x003D_6C80;
++/// r0 the battle: if its roll (byte 0xC8) is 0, it's made 1 and the battle's command (0xB0) 3, ran away
++const ESCAPE_CAVE: [u32; 7] = [
++    0xE1D0_1CD8, // ldrsb r1, [r0, #0xc8]
++    0xE351_0000, // cmp r1, #0
++    0x03A0_1001, // moveq r1, #1
++    0x05C0_10C8, // strbeq r1, [r0, #0xc8]
++    0x03A0_2003, // moveq r2, #3
++    0x0580_20B0, // streq r2, [r0, #0xb0]
++    0xE12F_FF1E, // bx lr
++];
++
++/// Some(true) w/ Zakuro's lines in, Some(false) the game's own, None something else (another version)
++fn escape_is(system: &mut System) -> Option<bool> {
++    let call = peek32(system, ESCAPE_CHECK_AT);
++    let cave: Vec<u32> = (0..ESCAPE_CAVE.len() as u32).map(|i| peek32(system, ESCAPE_CAVE_AT + 4 * i)).collect();
++    if call == ESCAPE_CHECK_NOW && cave == ESCAPE_CAVE {
++        Some(true)
++    } else if call == ESCAPE_CHECK_WAS && cave.iter().all(|&w| w == 0) {
++        Some(false)
++    } else {
++        None
++    }
++}
++
++fn run_follows_mash(remaster: &mut Remaster, system: &mut System) {
++    let want = remaster.value("run_mash") != 0;
++    let Some(is) = escape_is(system) else {
++        if remaster.scratch.insert("escape_patched", 0).is_none() {
++            log::warn!("sticker star: the run's check isn't the one Zakuro knows (another version of the game?), left alone");
++        }
++        return;
++    };
++    if is == want {
++        // in already from a save state: the recompiled game still has to be told
++        if remaster.scratch.insert("escape_patched", i64::from(want)).is_none() && want {
++            code_recheck(system, "the run's roll");
++        }
++        return;
++    }
++    if !system.memory.is_executable(ESCAPE_CAVE_AT) {
++        return;
++    }
++    for (i, &word) in ESCAPE_CAVE.iter().enumerate() {
++        system.memory.write32_privileged(ESCAPE_CAVE_AT + 4 * i as u32, if want { word } else { 0 });
++    }
++    system.memory.write32_privileged(ESCAPE_CHECK_AT, if want { ESCAPE_CHECK_NOW } else { ESCAPE_CHECK_WAS });
++    remaster.scratch.insert("escape_patched", i64::from(want));
++    code_recheck(system, if want { "the run's roll, taken out" } else { "the run's roll, the game's own" });
++}
++
++/// has the recompiled game look at its code again, so what Zakuro changed runs in the interpreter
++fn code_recheck(system: &mut System, what: &str) {
++    if let Some(library) = system.recompiled.as_mut() {
++        if library.checks_itself() {
++            let stale = library.check(&mut system.memory);
++            log::info!("sticker star: {what}, {stale} functions run in the interpreter");
++        } else {
++            log::warn!("sticker star: the recompiled game can't tell its code changed ({what}), it needs recompiling again");
++        }
++    }
++}
++
 +/// how hard running away is, worked out once a battle's enemies are out; and said as the run starts
 +fn run_mash(remaster: &mut Remaster, system: &mut System, facts: &Facts) {
 +    if facts.battle == 0 {
@@ -3158,6 +3548,7 @@ index 0000000..7726d34
 +        let level = remaster.stats.get("level", 1).max(1);
 +        let stats: Vec<(u32, u32)> = enemies.iter().map(|unit| (unit.max, unit.attack)).collect();
 +        remaster.scratch.insert("battle_points", star_points(&stats, level));
++        log::debug!("sticker star: the battle's fighters {} (enemies' max HP and attack {stats:?})", found.len());
 +        cue_scan(remaster, &found);
 +    }
 +    if remaster.scratch.get("run_told") == Some(&0) && remaster.scratch.contains_key("run_until") {
@@ -3179,8 +3570,37 @@ index 0000000..7726d34
 +const PLACE_BEFORE: u32 = 0x99C;
 +/// an enemy this far from where it stood has started moving
 +const CUE_MOVED: f32 = 3.0;
-+/// the shine this many frames before the hit, the middle of the counter's window
-+const CUE_AHEAD: i64 = 9;
++/// the shine starts this many frames before the hit, at its brightest CUE_PEAK later, the middle of the counter's
++/// window, so there's time to see it coming
++const CUE_AHEAD: i64 = 20;
++/// how close (hundredths) an enemy that hasn't hit yet is taken to come before its hit lands
++const CUE_REACH: i64 = 1300;
++/// how far (past its reach) an attacker's step toward Mario is taken as its attack, not its run up
++const CUE_NEAR: f32 = 40.0;
++/// the hit lands this many frames after the attacker reaches Mario
++const CUE_HIT_AFTER: f32 = 3.0;
++
++/// how many frames till an attacker covers distance, moving step every `every` frames, each step `ratio` of the one
++/// before and that ratio itself shrinking by `shrink` (most brake as they come); none when it'll stop short
++fn frames_to_reach(distance: f32, step: f32, ratio: f32, shrink: f32, every: f32) -> Option<f32> {
++    if step <= 0.2 {
++        return None;
++    }
++    let (mut left, mut step, mut ratio) = (distance, step, ratio.clamp(0.3, 1.0));
++    let shrink = shrink.clamp(0.8, 1.0);
++    for steps in 0..90 {
++        if left <= 0.0 {
++            return Some(steps as f32 * every);
++        }
++        step *= ratio;
++        ratio *= shrink;
++        if step < 0.2 {
++            return None;
++        }
++        left -= step;
++    }
++    None
++}
 +const CUE_KEYS: [&str; 8] = ["cue_e0", "cue_e1", "cue_e2", "cue_e3", "cue_e4", "cue_e5", "cue_e6", "cue_e7"];
 +
 +fn fighter_place(system: &mut System, record: u32) -> [f32; 3] {
@@ -3236,10 +3656,12 @@ index 0000000..7726d34
 +        remaster.scratch.remove("cue_mario_home");
 +        remaster.scratch.remove("cue_mario_last");
 +        remaster.scratch.remove("cue_mario_still");
++        remaster.scratch.remove("mario_attacking");
 +        return;
 +    }
 +    let frame = remaster.frame as i64;
 +    // while Mario's away from his spot it's his turn: enemies knocked about aren't attacking
++    let mario_place = remaster.scratch.get("cue_mario").map(|&at| fighter_place(system, at as u32));
 +    let mario_away = match remaster.scratch.get("cue_mario").copied() {
 +        Some(at) => {
 +            let [x, y, z] = fighter_place(system, at as u32);
@@ -3262,6 +3684,9 @@ index 0000000..7726d34
 +        }
 +        None => false,
 +    };
++    // his own turn, once he's set off from his spot: the album isn't needed while he attacks
++    let attacking = mario_away && remaster.scratch.contains_key("cue_mario_home");
++    remaster.scratch.insert("mario_attacking", i64::from(attacking));
 +    if mario_away {
 +        remaster.scratch.remove("cue_when");
 +    }
@@ -3270,6 +3695,7 @@ index 0000000..7726d34
 +        if mario_away {
 +            remaster.scratch.remove(leak(&format!("{key}_since")));
 +            remaster.scratch.remove(leak(&format!("{key}_home")));
++            remaster.scratch.remove(leak(&format!("{key}_cued")));
 +            continue;
 +        }
 +        let [x, y, z] = fighter_place(system, at as u32);
@@ -3288,14 +3714,52 @@ index 0000000..7726d34
 +        let Some(&home) = remaster.scratch.get(leak(&format!("{key}_home"))) else { continue };
 +        let (hx, hz) = unbits(home);
 +        let away = ((x - hx).powi(2) + (z - hz).powi(2)).sqrt();
++        // how far it is from Mario, and how fast that's closing: the hit comes as it reaches him, so the shine goes
++        // up as it's CUE_AHEAD frames off, its first attack too (an enemy that doesn't come over, a thrower say,
++        // gets it from the time its hit took last)
++        let gap_key = leak(&format!("{key}_gap"));
++        let step_key = leak(&format!("{key}_step"));
++        let moved_key = leak(&format!("{key}_moved"));
++        let cued_key = leak(&format!("{key}_cued"));
++        if let Some([mx, _, mz]) = mario_place {
++            let gap = ((x - mx).powi(2) + (z - mz).powi(2)).sqrt();
++            let last_gap = remaster.scratch.get(gap_key).map(|&g| g as f32 / 100.0);
++            // the game moves fighters every other frame: only a frame where it moved counts
++            if last_gap.is_none_or(|last| (last - gap).abs() > 0.05) {
++                remaster.scratch.insert(gap_key, (gap * 100.0) as i64);
++                let every = remaster.scratch.insert(moved_key, frame).map_or(2, |was| (frame - was).clamp(1, 4)) as f32;
++                let step = last_gap.map_or(0.0, |last| last - gap);
++                let before = remaster.scratch.insert(step_key, (step * 100.0) as i64).map_or(0.0, |s| s as f32 / 100.0);
++                let ratio = if before > 0.2 && step > 0.2 { step / before } else { 1.0 };
++                let ratio_key = leak(&format!("{key}_ratio"));
++                let ratio_before = remaster.scratch.insert(ratio_key, (ratio * 1000.0) as i64).map_or(1.0, |r| r as f32 / 1000.0);
++                let shrink = if ratio_before > 0.3 { ratio / ratio_before } else { 1.0 };
++                if remaster.scratch.contains_key(since) && !remaster.scratch.contains_key(cued_key) && remaster.value("block_cue") == 1 {
++                    // how close its kind came as it hit before, or any enemy did, Mario's own size as the guess
++                    let kind = remaster.scratch[leak(&format!("{key}_kind"))];
++                    let reach = remaster.stats.get(&format!("cue_reach_{kind}"), remaster.stats.get("cue_reach", CUE_REACH)) as f32 / 100.0;
++                    // a run up from far off ends short of him first, the attack comes from close by
++                    let near = gap - reach <= CUE_NEAR;
++                    if let Some(frames) = frames_to_reach(gap - reach, step, ratio, shrink, every) {
++                        log::debug!("sticker star: cue {key} gap {gap:.1} step {step:.2} reach {reach:.1}: {frames:.1} frames");
++                        if near && frames + CUE_HIT_AFTER <= CUE_AHEAD as f32 {
++                            remaster.scratch.insert(cued_key, 1);
++                            remaster.scratch.insert("cue_when", frame);
++                        }
++                    }
++                }
++            }
++        }
 +        if !away.is_finite() || away < CUE_MOVED {
 +            remaster.scratch.remove(since);
++            remaster.scratch.remove(cued_key);
 +        } else if !remaster.scratch.contains_key(since) {
 +            remaster.scratch.insert(since, frame);
 +            let kind = remaster.scratch[leak(&format!("{key}_kind"))];
 +            let learned = remaster.stats.get(&format!("cue_{kind}"), 0);
 +            if learned > CUE_AHEAD && remaster.value("block_cue") == 1 {
 +                remaster.scratch.insert("cue_when", frame + learned - CUE_AHEAD);
++                remaster.scratch.insert(cued_key, 1);
 +            }
 +        }
 +    }
@@ -3308,21 +3772,591 @@ index 0000000..7726d34
 +
 +/// a hit landed: the enemy that set off last is the one that hit, and how long it took is kept for its kind
 +fn cue_learn(remaster: &mut Remaster, frame: i64) {
-+    let mut latest: Option<(i64, i64)> = None;
++    let mut latest: Option<(i64, i64, Option<i64>)> = None;
 +    for key in CUE_KEYS {
 +        let Some(&since) = remaster.scratch.get(leak(&format!("{key}_since"))) else { continue };
 +        let kind = remaster.scratch[leak(&format!("{key}_kind"))];
-+        if latest.is_none_or(|(had, _)| since > had) {
-+            latest = Some((since, kind));
++        if latest.is_none_or(|(had, _, _)| since > had) {
++            latest = Some((since, kind, remaster.scratch.get(leak(&format!("{key}_gap"))).copied()));
 +        }
 +    }
-+    let Some((since, kind)) = latest else { return };
++    let Some((since, kind, gap)) = latest else { return };
++    // how close it was to Mario as it hit, for the next time's shine
++    if let Some(gap) = gap.filter(|gap| (0..20_000).contains(gap)) {
++        remaster.stats.set("cue_reach", gap);
++        remaster.stats.set(&format!("cue_reach_{kind}"), gap);
++    }
 +    let took = frame - since;
 +    if (CUE_AHEAD + 2..600).contains(&took) {
 +        let name = format!("cue_{kind}");
 +        if remaster.stats.get(&name, 0) != took {
 +            remaster.stats.set(&name, took);
 +        }
++    }
++}
++
++/// the levels the warp goes to: the save's area, the room it starts in (the world map's own list,
++/// kdm_worldmap_data) and its name (worldmap.msbt)
++const WARPS: [(&str, &str, &str); 40] = [
++    ("MAC_1", "mac_1_00", "Decalburg"),
++    ("MAC_2", "mac_2_00", "Surfshine Harbour"),
++    ("HEI_5", "hei_5_00", "W1-1 Warm Fuzzy Plains"),
++    ("HEI_3", "hei_3_00", "W1-2 Bouquet Gardens"),
++    ("HEI_2", "hei_2_00", "W1-3 Water's Edge Way"),
++    ("HEI_4", "hei_4_00", "W1-4 Hither Thither Hill"),
++    ("IWA_4", "iwa_4_00", "W1-5 Whammino Mountain"),
++    ("IWA_2", "iwa_2_00", "W1-6 Goomba Fortress"),
++    ("W2_SAB", "w2_sab_00", "W2-1 Drybake Desert"),
++    ("W2_YOS", "w2_yos_00", "W2-2 Yoshi Sphinx"),
++    ("W2_ISE", "w2_ise_00", "W2-3 Sandshifter Ruins"),
++    ("W2_OAS", "w2_oas_00", "W2-4 Damp Oasis"),
++    ("W2_TOW", "w2_tow_00", "W2-5 Drybake Stadium"),
++    ("W3_DOK", "w3_dok_04", "W3-1 Leaflitter Path"),
++    ("W3_STR", "w3_str_04", "W3-2 Loop Loop River"),
++    ("W3_CHO", "w3_cho_00", "W3-3 The Bafflewood"),
++    ("W3_STA", "w3_sta_00", "W3-4 Tree Branch Trail"),
++    ("W3_THR", "w3_thr_00", "W3-5 Strike Lake"),
++    ("W3_TRE", "w3_tre_00", "W3-6 Wiggler's Tree House"),
++    ("W3_SAR", "w3_sar_00", "W3-7 Scuttlebug Burrow"),
++    ("W3_FOR", "w3_for_00", "W3-8 Holey Thicket"),
++    ("W3_PAZ", "w3_paz_00", "W3-9 Gauntlet Pond"),
++    ("W3_BEA", "w3_bea_00", "W3-10 Stump Glade"),
++    ("W3_DOR", "w3_dor_00", "W3-11 Outlook Point"),
++    ("W3_BOS", "w3_bos_00", "W3-12 Whitecap Beach"),
++    ("W4_YUK", "w4_yuk_00", "W4-1 Snow Rise"),
++    ("W4_KAW", "w4_kaw_00", "W4-2 Ice Flow"),
++    ("W4_YAK", "w4_yak_00", "W4-3 The Enigmansion"),
++    ("W4_LIF", "w4_lif_00", "W4-4 White-Out Valley"),
++    ("W4_BOS", "w4_bos_00", "W4-5 Bowser's Snow Fort"),
++    ("W4_SHO", "w4_sho_00", "W4-6 Shaved Ice Cave"),
++    ("W5_JUN", "w5_jun_00", "W5-1 Shy Guy Jungle"),
++    ("W5_CRU", "w5_cru_00", "W5-2 Jungle Rapids"),
++    ("W5_BAK", "w5_bak_00", "W5-3 Long Fall Falls"),
++    ("W5_WAN", "w5_wan_00", "W5-4 Chomp Ruins"),
++    ("W5_MAG", "w5_mag_10", "W5-5 Rugged Road"),
++    ("W5_BOS", "w5_bos_00", "W5-6 Rumble Volcano"),
++    ("W6_GAK", "w6_gak_00", "W6-1 Gate Cliff"),
++    ("W6_SKY", "w6_sky_01", "W6-2 Bowser Jr.'s Flotilla"),
++    ("W6_BOS", "w6_bos_00", "W6-3 Bowser's Sky Castle"),
++];
++const WARP_LABELS: [&str; 41] = ["Off", "Decalburg", "Surfshine Harbour", "W1-1 Warm Fuzzy Plains", "W1-2 Bouquet Gardens", "W1-3 Water's Edge Way", "W1-4 Hither Thither Hill", "W1-5 Whammino Mountain", "W1-6 Goomba Fortress", "W2-1 Drybake Desert", "W2-2 Yoshi Sphinx", "W2-3 Sandshifter Ruins", "W2-4 Damp Oasis", "W2-5 Drybake Stadium", "W3-1 Leaflitter Path", "W3-2 Loop Loop River", "W3-3 The Bafflewood", "W3-4 Tree Branch Trail", "W3-5 Strike Lake", "W3-6 Wiggler's Tree House", "W3-7 Scuttlebug Burrow", "W3-8 Holey Thicket", "W3-9 Gauntlet Pond", "W3-10 Stump Glade", "W3-11 Outlook Point", "W3-12 Whitecap Beach", "W4-1 Snow Rise", "W4-2 Ice Flow", "W4-3 The Enigmansion", "W4-4 White-Out Valley", "W4-5 Bowser's Snow Fort", "W4-6 Shaved Ice Cave", "W5-1 Shy Guy Jungle", "W5-2 Jungle Rapids", "W5-3 Long Fall Falls", "W5-4 Chomp Ruins", "W5-5 Rugged Road", "W5-6 Rumble Volcano", "W6-1 Gate Cliff", "W6-2 Bowser Jr.'s Flotilla", "W6-3 Bowser's Sky Castle"];
++
++/// the save's area (the level, "HEI_5"), map ("hei_5_00") and the map it came from, which the map screen and Continue
++/// go by
++const SAVE_AREA: usize = 0x48;
++const SAVE_MAP: usize = 0x58;
++const SAVE_LAST_MAP: usize = 0x1FC8;
++
++/// the TTYD-style pack's "You got 0 Star Points!" in place of the game's win banner, a picture w/ the 0 drawn in:
++/// always left out, the game's own banner back
++const STAR_POINTS_BANNER: &str = "tex1_512x128_AEE04E69EB56A50C";
++
++/// the screen shape the game decides what's in view by (EU 1.0's, a constant its code reads from memory): w/ the
++/// 3D drawn wider, things at the sides were left out till they were well inside, so it's widened a bit past the
++/// screen's shape (a sticker turning sticks out further than it stands)
++const CULL_ASPECT: u32 = 0x0017_15C8;
++const CONSOLE_ASPECT: f32 = 400.0 / 240.0;
++
++fn widen_view(remaster: &mut Remaster, system: &mut System) {
++    if remaster.frame % 60 != 1 {
++        return;
++    }
++    let aspect = zakuro_gpu::widescreen::wide_aspect().map_or(CONSOLE_ASPECT, |aspect| aspect * 1.15);
++    let mut had = [0u8; 4];
++    system.memory.read_bytes(CULL_ASPECT, &mut had);
++    let had = f32::from_le_bytes(had);
++    // only ever over the game's own value or ours, in case another version has something else there
++    if (had - CONSOLE_ASPECT).abs() < 1e-4 || (1.7..3.0).contains(&had) {
++        if (had - aspect).abs() > 1e-4 {
++            system.memory.write_bytes(CULL_ASPECT, &aspect.to_le_bytes());
++        }
++    }
++}
++
++/// Choose target: the game's target picker (EU 1.0, 0x27FDEC) keeps the entries of a unit's target list whose "chosen"
++/// flag is set, the front enemy for one-enemy stickers. It's called all the time, so it's left as it is (recompiled);
++/// the one call to it from battle_unit_auto_target, which only an attack's script makes, goes through CAVE first, code
++/// put in the zeros after the game's last function (run in the interpreter, once an attack). When the game chose
++/// exactly one and the unit WANT names can be hit, CAVE moves "chosen" to it. Made by tools/re/target_patch.py.
++const CALL_AT: u32 = 0x0016_C608;
++const CAVE_AT: u32 = 0x003D_6BC0;
++/// the word in CAVE naming the wanted target (its entry in the list, ENTRY_BEFORE before its record), 0 = the game's
++const PICKER_WANT: u32 = CAVE_AT + 4 * (CAVE_CODE.len() as u32 - 1);
++const ENTRY_BEFORE: u32 = 0x818;
++const CALL_WAS: u32 = 0xeb044df7;
++const CALL_NOW: u32 = 0xeb09a96c;
++const CAVE_CODE: [u32; 39] = [
++    0xe92d01f0, 0xe2805b31, 0xe5953004, 0xe59f1084, 0xe3a02000, 0xe3e07000, 0xe3a08000, 0xe1520003, 0xaa00000a, 0xe062c182, 0xe080c18c, 0xe5dc4035, 0xe0888004, 0xe59c4004, 0xe1540001, 0x05dc4034, 0x03540001, 0x01a07002, 0xe2822001, 0xeafffff2, 0xe3580001, 0x1a00000d, 0xe3770001, 0x0a00000b, 0xe3a02000, 0xe1520003, 0xaa000008, 0xe062c182, 0xe080c18c, 0xe1520007, 0x03a04001, 0x13a04000, 0xe5cc4035, 0xe5cc4036, 0xe2822001, 0xeafffff4, 0xe8bd01f0, 0xeafaa464, 0x00000000,
++];
++
++/// what's in memory now: Some(true) Choose target's code, Some(false) the game's own, None something else (another version)
++fn picker_is(system: &mut System) -> Option<bool> {
++    let mut cave = [0u8; 4 * CAVE_CODE.len()];
++    system.memory.read_bytes(CAVE_AT, &mut cave);
++    let call = peek32(system, CALL_AT);
++    // WANT, the last word, changes
++    let code = &cave[..cave.len() - 4];
++    let mine = CAVE_CODE[..CAVE_CODE.len() - 1].iter().flat_map(|w| w.to_le_bytes()).eq(code.iter().copied());
++    if call == CALL_NOW && mine {
++        Some(true)
++    } else if call == CALL_WAS && cave.iter().all(|&b| b == 0) {
++        Some(false)
++    } else {
++        None
++    }
++}
++
++/// puts the new picker in or the game's back, then has the recompiled code run it in the interpreter (or the recompiled one again)
++fn picker_set(system: &mut System, new: bool) -> bool {
++    match picker_is(system) {
++        None => return false,
++        Some(is) if is == new => return true,
++        Some(_) => {}
++    }
++    if !system.memory.is_executable(CAVE_AT) {
++        return false;
++    }
++
++    // the game's code is read-only to it, written the way Zakuro's cheats write code; the call last, once CAVE's there
++    for (i, &word) in CAVE_CODE.iter().enumerate() {
++        system.memory.write32_privileged(CAVE_AT + 4 * i as u32, if new { word } else { 0 });
++    }
++    system.memory.write32_privileged(CALL_AT, if new { CALL_NOW } else { CALL_WAS });
++    picker_recheck(system, new);
++    true
++}
++
++/// has the recompiled game look at its code again, so what Choose target changed runs in the interpreter
++fn picker_recheck(system: &mut System, new: bool) {
++    if let Some(library) = system.recompiled.as_mut() {
++        if library.checks_itself() {
++            let stale = library.check(&mut system.memory);
++            log::info!("sticker star: Choose target's code {}, {stale} functions run in the interpreter", if new { "in" } else { "out" });
++        } else {
++            log::warn!("sticker star: the recompiled game can't tell its code changed, Choose target needs it recompiled again");
++        }
++    }
++}
++
++/// a word of the game's memory, and one written
++fn peek32(system: &mut System, at: u32) -> u32 {
++    let mut b = [0u8; 4];
++    system.memory.read_bytes(at, &mut b);
++    u32::from_le_bytes(b)
++}
++fn poke32(system: &mut System, at: u32, value: u32) {
++    system.memory.write_bytes(at, &value.to_le_bytes());
++}
++
++/// a target list (the picker's kind): entries of ENTRY_SIZE from 4 in, each naming its unit's entry first,
++/// flags "can be hit", "chosen" and "first" LIST_FLAGS into it, how many LIST_COUNT in
++const ENTRY_SIZE: u32 = 0x38;
++/// a fighter's unit is UNIT_BEFORE before its record; ATTACK_LIST into it, the list its attack picks from
++const UNIT_BEFORE: u32 = 0x9A8;
++const ATTACK_LIST: u32 = 0x9D0;
++const LIST_FLAGS: u32 = 0x30;
++const LIST_COUNT: u32 = 0xC404;
++/// where the heap the lists live in is, to look for the album's preview list in
++const HEAP: (u32, u32) = (0x0800_0000, 0x0200_0000);
++
++/// the album's preview of who a sticker hits, the list the game's red marker is drawn from: made once a battle,
++/// a target list holding every enemy standing (and nobody else), not the one Mario's attack picks from
++fn preview_lists(system: &mut System, entries: &[u32], attack_list: u32) -> Vec<u32> {
++    let mut heap = vec![0u8; HEAP.1 as usize];
++    system.memory.read_bytes(HEAP.0, &mut heap);
++    let word = |at: u32| -> Option<u32> {
++        let i = at.checked_sub(HEAP.0)? as usize;
++        heap.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()))
++    };
++    let mut found = Vec::new();
++    for i in (0..heap.len() - 4).step_by(4) {
++        let at = HEAP.0 + i as u32;
++        if !entries.contains(&word(at).unwrap_or(0)) {
++            continue;
++        }
++        for slot in 0..entries.len() as u32 {
++            let Some(list) = at.checked_sub(4 + slot * ENTRY_SIZE) else { continue };
++            if list == attack_list || found.contains(&list) || word(list + LIST_COUNT) != Some(entries.len() as u32) {
++                continue;
++            }
++            let mut named: Vec<u32> = (0..entries.len() as u32).filter_map(|k| word(list + 4 + k * ENTRY_SIZE)).collect();
++            named.sort_unstable();
++            let mut want = entries.to_vec();
++            want.sort_unstable();
++            if named == want {
++                found.push(list);
++            }
++        }
++    }
++    found
++}
++
++/// puts entry first in a preview list and makes it the one chosen, the rest only "can be hit", as the game has it for
++/// the nearest; false when the list isn't one any more
++fn preview_pick(system: &mut System, list: u32, entries: &[u32], entry: u32) -> bool {
++    let count = peek32(system, list + LIST_COUNT);
++    if count as usize != entries.len() {
++        return false;
++    }
++    let at = |k: u32| list + 4 + k * ENTRY_SIZE;
++    let names: Vec<u32> = (0..count).map(|k| peek32(system, at(k))).collect();
++    if !names.iter().all(|name| entries.contains(name)) {
++        return false;
++    }
++    let Some(k) = names.iter().position(|&name| name == entry) else { return false };
++    let flags = |k: u32| list + k * ENTRY_SIZE + LIST_FLAGS + 4;
++    let flag = |system: &mut System, at: u32| {
++        let mut b = [0u8; 1];
++        system.memory.read_bytes(at, &mut b);
++        b[0] != 0
++    };
++    // a sticker that hits several (Fire Flower, shells, POW Block, Things) or one that can't hit the pick: the game's own
++    let chosen = (0..count).filter(|&j| flag(system, flags(j) + 1)).count();
++    if chosen != 1 || !flag(system, flags(k as u32)) {
++        return true;
++    }
++    let k = k as u32;
++    if k != 0 {
++        // whole entries swapped, flags and all
++        for w in 0..ENTRY_SIZE / 4 {
++            let (a, b) = (peek32(system, at(0) + 4 * w), peek32(system, at(k) + 4 * w));
++            poke32(system, at(0) + 4 * w, b);
++            poke32(system, at(k) + 4 * w, a);
++        }
++    }
++    for j in 0..count {
++        let f = flags(j);
++        let mut hit = [0u8; 1];
++        system.memory.read_bytes(f, &mut hit);
++        let on = u8::from(j == 0 && hit[0] != 0);
++        system.memory.write_bytes(f + 1, &[on, on]);
++    }
++    true
++}
++
++/// the entries a preview list says the sticker now in the album can hit, None when it isn't a preview list any more
++/// or the sticker hits several at once
++fn preview_hittable(system: &mut System, list: u32, entries: &[u32]) -> Option<Vec<u32>> {
++    let count = peek32(system, list + LIST_COUNT);
++    if count as usize != entries.len() {
++        return None;
++    }
++    let mut hits = Vec::new();
++    let mut chosen = 0;
++    for k in 0..count {
++        let name = peek32(system, list + 4 + k * ENTRY_SIZE);
++        if !entries.contains(&name) {
++            return None;
++        }
++        let mut f = [0u8; 2];
++        system.memory.read_bytes(list + k * ENTRY_SIZE + LIST_FLAGS + 4, &mut f);
++        chosen += usize::from(f[1] != 0);
++        if f[0] != 0 {
++            hits.push(name);
++        }
++    }
++    (chosen == 1).then_some(hits)
++}
++
++/// the game's own table of who's fighting (EU 1.0's): a word at FIGHTERS points at it, Mario's unit first, then a
++/// word left empty, then the enemies' units, a slot each, those defeated or not made yet among them; no battle, no Mario
++const FIGHTERS: u32 = 0x0043_E70C;
++const FIGHTER_SLOTS: u32 = 16;
++
++/// Mario's record and the enemies standing (record each), straight from the game's table; None out of battle
++fn fighters(system: &mut System) -> Option<(u32, Vec<u32>)> {
++    let heap = UNITS_FROM..UNITS_FROM + UNITS_LEN as u32;
++    let table = peek32(system, FIGHTERS);
++    if !heap.contains(&table) {
++        return None;
++    }
++    let record = |system: &mut System, unit: u32| {
++        let at = unit.wrapping_add(UNIT_BEFORE);
++        (heap.contains(&unit) && heap.contains(&at)).then(|| (at, peek32(system, at), peek32(system, at + 12), peek32(system, at + 16)))
++    };
++    let mario_unit = peek32(system, table);
++    let (mario, mario_class, _, mario_max) = record(system, mario_unit)?;
++    if !(0x1000_0000..0x2000_0000).contains(&mario_class) || mario_max == 0 || mario_max > 999 {
++        return None;
++    }
++    let mut enemies = Vec::new();
++    for slot in 2..2 + FIGHTER_SLOTS {
++        let unit = peek32(system, table + 4 * slot);
++        let Some((at, class, hp, max)) = record(system, unit) else { continue };
++        // an enemy by its slot: their types aren't all a whole number of entries past Mario's (a Koopa isn't)
++        if (0x1000_0000..0x2000_0000).contains(&class) && class != mario_class && 0 < hp && hp <= max && max <= 999 {
++            enemies.push(at);
++        }
++    }
++    Some((mario, enemies))
++}
++
++/// Mario's record and the enemies standing (record, x), as last looked for
++static TARGET_UNITS: std::sync::Mutex<(u32, Vec<(u32, f32)>)> = std::sync::Mutex::new((0, Vec::new()));
++
++fn choose_target(remaster: &mut Remaster, system: &mut System, _facts: &Facts) {
++    use zakuro_core::services::hid::PadState;
++    let buttons = system.services.hid.input.buttons;
++    let (zl, zr) = (buttons.contains(PadState::ZL), buttons.contains(PadState::ZR));
++    let held = remaster.scratch.insert("target_keys", i64::from(zl) | i64::from(zr) << 1).unwrap_or(0);
++    let pressed = |bit: i64, now: bool| now && held & bit == 0;
++    let (back, on) = (pressed(1, zl), pressed(2, zr));
++    let want = |system: &mut System, entry: u32| system.memory.write32_privileged(PICKER_WANT, entry);
++    if remaster.value("target") == 0 {
++        // the Original game preset: the game's own code again
++        // (a save state made w/ it on brings Zakuro's code back w/ it)
++        if remaster.scratch.remove("target_patched").is_some() || picker_is(system) == Some(true) {
++            picker_set(system, false);
++            picker_recheck(system, false);
++        }
++        remaster.scratch.remove("target_rec");
++        return;
++    }
++    // checked every frame: a loaded save state brings the game's own code back
++    match picker_is(system) {
++        // already in, from a save state made w/ it on: the recompiled game still has to be told its code changed
++        Some(true) if remaster.scratch.get("target_patched") != Some(&1) => {
++            picker_recheck(system, true);
++            want(system, 0);
++            remaster.scratch.remove("target_rec");
++            remaster.scratch.insert("target_patched", 1);
++        }
++        Some(true) => {}
++        Some(false) if remaster.scratch.get("target_patched") == Some(&0) => return,
++        Some(false) => {
++            picker_set(system, true);
++            if picker_is(system) != Some(true) {
++                log::warn!("sticker star: the target picker couldn't be swapped in, Choose target is off");
++                remaster.scratch.insert("target_patched", 0);
++                return;
++            }
++            // a new picker names no one; a pick made before a state was loaded is gone with it
++            want(system, 0);
++            remaster.scratch.remove("target_rec");
++            remaster.scratch.insert("target_patched", 1);
++        }
++        None => {
++            if remaster.scratch.insert("target_patched", 0).is_none() {
++                log::warn!("sticker star: the target picker isn't the one Choose target knows (another version of the game?), left alone");
++            }
++            return;
++        }
++    }
++    let fighting = fighters(system).is_some_and(|(_, enemies)| !enemies.is_empty());
++    if !fighting {
++        // nothing of one battle is kept for the next: the game makes its fighters and lists anew each time
++        if remaster.scratch.remove("target_rec").is_some() {
++            want(system, 0);
++        }
++        for key in ["target_lists", "target_scan_tries", "target_scan_wait"] {
++            remaster.scratch.remove(key);
++        }
++        let mut known = TARGET_UNITS.lock().unwrap_or_else(|e| e.into_inner());
++        if known.0 != 0 || !known.1.is_empty() {
++            *known = (0, Vec::new());
++        }
++        return;
++    }
++    let picked = remaster.scratch.get("target_rec").map(|&at| at as u32);
++    // who's fighting, from the game's own table each frame (a few words read): any battle, whatever its music
++    let mut known = TARGET_UNITS.lock().unwrap_or_else(|e| e.into_inner());
++    match fighters(system) {
++        Some((mario, standing)) => {
++            if back || on || known.0 != mario || known.1.len() != standing.len() {
++                let mut enemies: Vec<(u32, f32)> = standing.iter().map(|&at| (at, fighter_place(system, at)[0])).collect();
++                // front to back, as they stand
++                enemies.sort_by(|a, b| a.1.total_cmp(&b.1));
++                *known = (mario, enemies);
++            }
++        }
++        None => *known = (0, Vec::new()),
++    }
++    let (mario, enemies) = known.clone();
++    drop(known);
++    // a defeated pick: the game's own again
++    if let Some(at) = picked {
++        if !enemies.iter().any(|e| e.0 == at) {
++            remaster.scratch.remove("target_rec");
++            want(system, 0);
++        }
++    }
++    // the album's red marker on the pick, every frame (the game redoes its preview when the sticker changes)
++    let attacking = remaster.scratch.get("mario_attacking").copied().unwrap_or(0) != 0;
++    if let Some(at) = remaster.scratch.get("target_rec").map(|&at| at as u32).filter(|_| !attacking) {
++        let entries: Vec<u32> = enemies.iter().map(|e| e.0 - ENTRY_BEFORE).collect();
++        let attack_list = if mario == 0 { 0 } else { peek32(system, mario - UNIT_BEFORE + ATTACK_LIST) };
++        let mut lists: Vec<u32> = remaster.scratch.get("target_lists").map(|&v| v as u64).map_or(Vec::new(), |v| [v as u32, (v >> 32) as u32].into_iter().filter(|&l| l != 0).collect());
++        let mut fine = !lists.is_empty();
++        for &list in &lists {
++            fine &= preview_pick(system, list, &entries, at - ENTRY_BEFORE);
++        }
++        // looked for again half a second apart, 4 times at most till the next press (it's a big piece of memory)
++        let wait = remaster.scratch.get("target_scan_wait").copied().unwrap_or(0);
++        remaster.scratch.insert("target_scan_wait", (wait - 1).max(0));
++        let tries = remaster.scratch.get("target_scan_tries").copied().unwrap_or(0);
++        if !fine && entries.len() >= 2 && wait <= 0 && tries < 4 {
++            remaster.scratch.insert("target_scan_wait", 30);
++            remaster.scratch.insert("target_scan_tries", tries + 1);
++            lists = preview_lists(system, &entries, attack_list);
++            log::debug!("sticker star: preview lists {:x?}", lists);
++            let packed = lists.iter().take(2).enumerate().fold(0u64, |v, (i, &l)| v | u64::from(l) << (32 * i));
++            remaster.scratch.insert("target_lists", packed as i64);
++            for &list in &lists {
++                preview_pick(system, list, &entries, at - ENTRY_BEFORE);
++            }
++        }
++    }
++    if !back && !on {
++        return;
++    }
++    // not once Mario's off attacking: that attack's target is set
++    if attacking {
++        log::debug!("sticker star: no target change while Mario attacks");
++        return;
++    }
++    // the ones the sticker in the album can hit (no flying enemy for a Hammer), when the preview's known
++    let all: Vec<u32> = enemies.iter().map(|e| e.0 - ENTRY_BEFORE).collect();
++    let mut lists: Vec<u32> = remaster.scratch.get("target_lists").map(|&v| v as u64).map_or(Vec::new(), |v| [v as u32, (v >> 32) as u32].into_iter().filter(|&l| l != 0).collect());
++    if !lists.iter().any(|&l| preview_hittable(system, l, &all).is_some()) && all.len() >= 2 {
++        let attack_list = if mario == 0 { 0 } else { peek32(system, mario - UNIT_BEFORE + ATTACK_LIST) };
++        lists = preview_lists(system, &all, attack_list);
++        let packed = lists.iter().take(2).enumerate().fold(0u64, |v, (i, &l)| v | u64::from(l) << (32 * i));
++        remaster.scratch.insert("target_lists", packed as i64);
++    }
++    let hittable = lists.iter().find_map(|&l| preview_hittable(system, l, &all));
++    let enemies: Vec<(u32, f32)> = match &hittable {
++        Some(hits) if !hits.is_empty() => enemies.into_iter().filter(|e| hits.contains(&(e.0 - ENTRY_BEFORE))).collect(),
++        _ => enemies,
++    };
++    log::debug!("sticker star: target press, {} enemies standing {:x?}, can hit {:?}, lists {:x?}", all.len(), enemies.iter().map(|e| e.0).collect::<Vec<_>>(), hittable.as_ref().map(Vec::len), lists);
++    if enemies.len() < 2 {
++        if all.len() >= 2 {
++            remaster.requests.push(crate::qol::remaster::Request::Toast("Target: this sticker can only hit one of them".into()));
++        }
++        return;
++    }
++    let picked = remaster.scratch.get("target_rec").map(|&at| at as u32);
++    let now = picked.and_then(|at| enemies.iter().position(|e| e.0 == at)).unwrap_or(0);
++    let next = if on { (now + 1) % enemies.len() } else { (now + enemies.len() - 1) % enemies.len() };
++    let at = enemies[next].0;
++    remaster.scratch.insert("target_rec", i64::from(at));
++    remaster.scratch.remove("target_scan_tries");
++    want(system, at - ENTRY_BEFORE);
++    remaster.requests.push(crate::qol::remaster::Request::Toast(format!("Target: enemy {} of {} (LT / RT)", next + 1, enemies.len())));
++}
++
++/// where Mario is out of battle (EU 1.0): a pointer kept here leads to him, his place (x, height, depth) 0x190 in;
++/// another one's 8 in should agree, else what's there isn't him (a menu, a scene w/o him) and the map hides
++const MARIO_AT: u32 = 0x0800_1F5C;
++const MARIO_PLACE: u32 = 0x190;
++const MARIO_ALSO_AT: u32 = 0x0800_8780;
++
++/// the mini map's trail: the room's pointer, and the places Mario's been in it
++static TRAIL: std::sync::Mutex<(u32, Vec<[f32; 2]>)> = std::sync::Mutex::new((0, Vec::new()));
++
++fn minimap(remaster: &mut Remaster, system: &mut System, facts: &Facts) {
++    let shown = remaster.scratch.get("minimap_shown").copied().unwrap_or(0) != 0;
++    let read_u32 = |system: &mut System, at: u32| {
++        let mut bytes = [0u8; 4];
++        system.memory.read_bytes(at, &mut bytes);
++        u32::from_le_bytes(bytes)
++    };
++    let place = |system: &mut System| -> Option<(u32, [f32; 3])> {
++        let mario = read_u32(system, MARIO_AT);
++        let also = read_u32(system, MARIO_ALSO_AT);
++        if !(0x0800_0000..0x0C00_0000).contains(&mario) || !(0x0800_0000..0x0C00_0000).contains(&also) {
++            return None;
++        }
++        let mut bytes = [0u8; 12];
++        system.memory.read_bytes(mario + MARIO_PLACE, &mut bytes);
++        let mut other = [0u8; 12];
++        system.memory.read_bytes(also + 8, &mut other);
++        let place: [f32; 3] = std::array::from_fn(|i| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap()));
++        (bytes == other && place.iter().all(|v| v.is_finite() && v.abs() < 100_000.0)).then_some((mario, place))
++    };
++    // hidden from a battle's start till its win screen's gone (or it's run from, or lost)
++    if facts.battle != 0 {
++        remaster.scratch.insert("minimap_battle", 1);
++    } else if facts.battle_done || facts.battle_left {
++        remaster.scratch.remove("minimap_battle");
++    }
++    let fighting = remaster.scratch.contains_key("minimap_battle");
++    let found = (remaster.value("minimap") != 0 && !fighting).then(|| place(system)).flatten();
++    let Some((room, [x, _, depth])) = found else {
++        if shown {
++            remaster.scratch.insert("minimap_shown", 0);
++            remaster.requests.push(crate::qol::remaster::Request::Minimap(None));
++        }
++        return;
++    };
++    let mut trail = TRAIL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
++    let last = trail.1.last().copied();
++    // a new room: a new Mario (the game makes him again), or a jump no walk makes
++    if trail.0 != room || last.is_some_and(|[lx, ld]| (lx - x).abs() + (ld - depth).abs() > 250.0) {
++        *trail = (room, Vec::new());
++    }
++    if trail.1.last().is_none_or(|[lx, ld]| (lx - x).hypot(ld - depth) > 6.0) && trail.1.len() < 6000 {
++        trail.1.push([x, depth]);
++    }
++    if remaster.frame % 2 == 0 || !shown {
++        remaster.scratch.insert("minimap_shown", 1);
++        remaster.requests.push(crate::qol::remaster::Request::Minimap(Some((trail.1.clone(), [x, depth]))));
++    }
++}
++
++/// the Give sticker rows: a pick's given and the row's back on Pick one
++fn give(remaster: &mut Remaster, system: &mut System, facts: &Facts) {
++    for (key, family) in GIVE {
++        let pick = remaster.value(key);
++        if pick == 0 {
++            continue;
++        }
++        // picked before the game's going (the title screen): given once it is
++        if !facts.in_game {
++            continue;
++        }
++        remaster.options.set(key, 0);
++        let Some(&(id, name)) = family.get(pick as usize - 1) else { continue };
++        if facts.battle != 0 {
++            remaster.toast("Give sticker: only while playing, out of battles".to_owned());
++            continue;
++        }
++        let said = if give_sticker(system, id) { format!("Got {name} (START in the album shows it)") } else { format!("No room in the album for {name}") };
++        remaster.toast(said);
++    }
++}
++
++fn warp(remaster: &mut Remaster, system: &mut System, facts: &Facts) {
++    let pick = remaster.value("c_warp");
++    if pick == 0 {
++        return;
++    }
++    remaster.options.set("c_warp", 0);
++    if !facts.in_game || facts.battle != 0 {
++        remaster.toast("Warp: only while playing, out of battles".to_owned());
++        return;
++    }
++    let (area, map, name) = WARPS[(pick - 1) as usize % WARPS.len()];
++    let mut save = vec![0u8; SAVE_SIZE];
++    let Some(saves) = remaster.save_dir() else { return };
++    if !read(system, 0, &mut save) {
++        return;
++    }
++    // the file being played is the one most like what's in memory
++    let slot = (0..SAVE_SLOTS)
++        .max_by_key(|n| std::fs::read(saves.join(format!("pm4_{n}.bin"))).map_or(0, |file| file.iter().zip(&save).filter(|(a, b)| a == b).count()))
++        .unwrap_or(0);
++    for (at, text) in [(SAVE_AREA, area), (SAVE_MAP, map), (SAVE_LAST_MAP, map)] {
++        save[at..at + 16].fill(0);
++        save[at..at + text.len()].copy_from_slice(text.as_bytes());
++    }
++    let _ = remaster.back_up_saves();
++    match std::fs::write(saves.join(format!("pm4_{slot}.bin")), &save) {
++        Ok(()) => remaster.requests.push(crate::qol::remaster::Request::Restart(format!(
++            "Warp to {name}: pick File {}, Continue, and press A on the level",
++            slot + 1
++        ))),
++        Err(error) => remaster.toast(format!("Warp didn't work: {error}")),
 +    }
 +}
 +
@@ -3350,7 +4384,11 @@ index 0000000..7726d34
 +    ],
 +    // the TTYD-style pack's music is its own pack, so it can be left out, used only with the pack's looks
 +    splits: &[Split { pack: "ttyd", folder: "sound", into: "ttyd-music" }],
-+    textures_left_out: |remaster| if remaster.value("mod_icons") == 0 { &["sticker"] } else { &[] },
++    // the pack's "You got 0 Star Points!" always: the game gives none, its own banner's the one that's right
++    textures_left_out: |remaster| match remaster.value("mod_icons") == 0 {
++        true => &["sticker", STAR_POINTS_BANNER],
++        false => &[STAR_POINTS_BANNER],
++    },
 +};
 +
 +/// what changes only from the next start, said once when it's changed; the sticker pictures change at once
@@ -3360,11 +4398,11 @@ index 0000000..7726d34
 +    if before != hash_text(&packs) {
 +        remaster.toast("Close Zakuro and start the game again to use this (the game reads it once, as it starts)".to_owned());
 +    }
-+    let icons = remaster.value("mod_icons");
++    let icons = remaster.value("mod_icons") * 2 + remaster.value("levels").min(1);
 +    let changed = match remaster.scratch.insert("icons_were", icons) {
 +        Some(was) => was != icons,
 +        // the game's start opened the whole pack
-+        None => icons == 0,
++        None => icons != 2,
 +    };
 +    if changed {
 +        remaster.requests.push(crate::qol::remaster::Request::Textures);
@@ -6293,7 +7331,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..0921a8d 100644
+index 301e984..da62053 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -3,6 +3,7 @@
@@ -6454,12 +7492,16 @@ index 301e984..0921a8d 100644
              if let Some(file) = app.options.state_save.clone() {
                  // written beside it first, so a state cut short never replaces a whole one
                  let partial = PathBuf::from(format!("{file}.new"));
-@@ -319,17 +425,344 @@ fn paint_test_pattern(config: Config) -> System {
+@@ -319,17 +425,356 @@ fn paint_test_pattern(config: Config) -> System {
      system
  }
  
 -fn run_headless(system: &mut System, frames: u64) {
 +fn run_headless(system: &mut System, frames: u64, data_dir: Option<&Path>) {
++    // for trying widescreen in a test: ZAKURO_ASPECT=<top width / height>, as the window sets it
++    if let Some(aspect) = std::env::var("ZAKURO_ASPECT").ok().and_then(|text| text.parse::<f32>().ok()) {
++        zakuro_gpu::widescreen::set_aspect(aspect);
++    }
 +    pad_panel::add_known(system);
 +    let mut spot: Option<Result<Vec<u8>, String>> = None;
 +    let mut exported = String::new();
@@ -6574,6 +7616,14 @@ index 301e984..0921a8d 100644
 +                    qol::remaster::Request::Rumble(strong, weak, ms) => println!("frame {ran}: qol rumble {strong} {weak} {ms}ms"),
 +                    qol::remaster::Request::Textures => println!("frame {ran}: qol texture pack again"),
 +                    qol::remaster::Request::Cue => println!("frame {ran}: qol cue"),
++                    qol::remaster::Request::Minimap(map) => {
++                        if ran % 60 == 0 {
++                            match map {
++                                Some((trail, mario)) => println!("frame {ran}: qol minimap {} points, mario {:.0} {:.0}", trail.len(), mario[0], mario[1]),
++                                None => println!("frame {ran}: qol minimap hidden"),
++                            }
++                        }
++                    }
 +                    qol::remaster::Request::SaveState { path, label, .. } => {
 +                        let saved = system.save_state().and_then(|bytes| {
 +                            std::fs::create_dir_all(path.parent().expect("a folder")).map_err(|error| error.to_string())?;
@@ -6800,7 +7850,7 @@ index 301e984..0921a8d 100644
      let elapsed = start.elapsed();
      println!("{outcome:?} after {ran} frames in {elapsed:.2?}");
      println!(
-@@ -345,6 +778,44 @@ fn run_headless(system: &mut System, frames: u64) {
+@@ -345,6 +790,44 @@ fn run_headless(system: &mut System, frames: u64) {
      }
  }
  
@@ -6845,7 +7895,7 @@ index 301e984..0921a8d 100644
  /// a game being played
  struct Running {
      system: System,
-@@ -388,12 +859,39 @@ impl Running {
+@@ -388,12 +871,39 @@ impl Running {
      }
  }
  
@@ -6885,7 +7935,7 @@ index 301e984..0921a8d 100644
      linked: Option<Linked>,
      /// what the program built on Zakuro shows over the game, and the line it keeps in the corner now
      overlay: Option<Box<dyn GameOverlay>>,
-@@ -425,6 +923,16 @@ struct App {
+@@ -425,6 +935,16 @@ struct App {
      top_shape: settings::TopShape,
      /// the left button is down, and where the pointer is, in window pixels
      mouse_down: bool,
@@ -6902,7 +7952,7 @@ index 301e984..0921a8d 100644
      /// where the pointer was when the right button went down, it tilts the console while held
      tilting_from: Option<(f32, f32)>,
      cursor: (f32, f32),
-@@ -467,6 +975,25 @@ struct App {
+@@ -467,6 +987,25 @@ struct App {
      wireless_reboot: Option<[u8; 16]>,
      /// the window was maximized when it went full screen, leaving full screen brings that back
      maximized_before_full_screen: bool,
@@ -6921,14 +7971,14 @@ index 301e984..0921a8d 100644
 +    start_held: u32,
 +    start_tap: u32,
 +    start_fast: bool,
-+    /// the controller's menu, X held opens it: cheats, and test spots
++    /// the controller's menu, the left stick clicked opens it: cheats, and test spots
 +    pad_panel: pad_panel::PadPanel,
 +    /// what the game's doing, by its modules, updated every few frames
 +    context: pad_panel::Context,
      /// the layout or the scale changed while the window was full screen, which kept its size,
      /// so leaving full screen fits the window to them
      resize_after_full_screen: bool,
-@@ -547,7 +1074,7 @@ impl ApplicationHandler for App {
+@@ -547,7 +1086,7 @@ impl ApplicationHandler for App {
          match backend {
              Ok((window, mut backend)) => {
                  log::info!("presenting with the {} backend", backend.name());
@@ -6937,7 +7987,7 @@ index 301e984..0921a8d 100644
                  backend.set_orientation(self.orientation.screen_orientation());
                  backend.set_top_width(self.active.top_shape.width());
                  backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
-@@ -601,6 +1128,9 @@ impl ApplicationHandler for App {
+@@ -601,6 +1140,9 @@ impl ApplicationHandler for App {
              WindowEvent::MouseInput { state, button, .. } => {
                  if button == MouseButton::Left {
                      self.mouse_down = state == ElementState::Pressed && !self.pointer_taken(consumed);
@@ -6947,7 +7997,7 @@ index 301e984..0921a8d 100644
                      self.touch();
                  }
                  if button == MouseButton::Right {
-@@ -614,6 +1144,32 @@ impl ApplicationHandler for App {
+@@ -614,6 +1156,32 @@ impl ApplicationHandler for App {
                  self.touch();
                  self.tilt();
              }
@@ -6980,7 +8030,7 @@ index 301e984..0921a8d 100644
              WindowEvent::RedrawRequested => self.step(event_loop),
              _ => {}
          }
-@@ -644,6 +1200,7 @@ impl App {
+@@ -644,6 +1212,7 @@ impl App {
              find_recompiled: !interpret,
              hardware_renderer: self.options.hardware_rasterizer.unwrap_or(settings.hardware_rasterizer),
              texture_packs: settings.texture_packs,
@@ -6988,7 +8038,7 @@ index 301e984..0921a8d 100644
              interpolate: settings.frame_interpolation,
              enhancements: settings
                  .enhancements
-@@ -689,6 +1246,7 @@ impl App {
+@@ -689,6 +1258,7 @@ impl App {
      /// starts the game at path in place of any other, w/ what it has of its own in the settings
      fn play(&mut self, path: &Path) -> Result<(), String> {
          // the old game and what it holds on the GPU go first, its sound too, and the overlay's line about it
@@ -6996,7 +8046,7 @@ index 301e984..0921a8d 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(audio) = &self.audio {
-@@ -701,9 +1259,21 @@ impl App {
+@@ -701,9 +1271,21 @@ impl App {
          let known = self.library.games.iter().find(|game| game.path == path && game.problem.is_none()).map(|game| game.program_id);
          let program_id = known.or_else(|| Some(zakuro_fs::Title::load(path).ok()?.program_id()));
          self.active = self.settings.for_game(program_id);
@@ -7018,7 +8068,7 @@ index 301e984..0921a8d 100644
          }
          self.apply_layout();
          started
-@@ -724,6 +1294,10 @@ impl App {
+@@ -724,6 +1306,10 @@ impl App {
              config.dlc = dlc.into_iter().map(|dlc| dlc.path).collect();
              config.dlp_child = dlp_child.map(|child| child.path);
          }
@@ -7029,7 +8079,7 @@ index 301e984..0921a8d 100644
          // a recording starts the clock at a known time, for playing it back
          let record = std::env::var_os("ZAKURO_RECORD").map(PathBuf::from);
          let clock = zakuro_core::memory::config::host_clock();
-@@ -753,6 +1327,8 @@ impl App {
+@@ -753,6 +1339,8 @@ impl App {
              .or_else(|| Some(library::Smdh::parse(system.title.as_ref()?.exefs_file("icon")?)?.name).filter(|name| !name.is_empty()))
              .or_else(|| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
              .unwrap_or_default();
@@ -7038,7 +8088,7 @@ index 301e984..0921a8d 100644
          let mut game = Running::new(system, path.to_owned(), name);
          game.replay = replay;
          if let Some(record) = record {
-@@ -798,6 +1374,7 @@ impl App {
+@@ -798,6 +1386,7 @@ impl App {
      }
  
      fn back_to_library(&mut self) {
@@ -7046,7 +8096,7 @@ index 301e984..0921a8d 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(room) = &self.room {
-@@ -810,6 +1387,7 @@ impl App {
+@@ -810,6 +1399,7 @@ impl App {
          self.keyboard.release();
          // what the game had of its own goes w/ it
          self.active = self.settings.clone();
@@ -7054,7 +8104,7 @@ index 301e984..0921a8d 100644
          self.apply_layout();
      }
  
-@@ -822,6 +1400,7 @@ impl App {
+@@ -822,6 +1412,7 @@ impl App {
          }
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -7062,7 +8112,7 @@ index 301e984..0921a8d 100644
          self.apply_layout();
      }
  
-@@ -847,6 +1426,37 @@ impl App {
+@@ -847,6 +1438,37 @@ impl App {
              // fast forward while it's held
              self.fast_forward_key = pressed && self.game.is_some();
          }
@@ -7100,7 +8150,7 @@ index 301e984..0921a8d 100644
          if pressed && !event.repeat {
              match code {
                  KeyCode::Escape if self.game.is_some() => {
-@@ -863,6 +1473,10 @@ impl App {
+@@ -863,6 +1485,10 @@ impl App {
                  KeyCode::F11 => self.toggle_fullscreen(),
                  KeyCode::F5 if self.game.is_some() => self.save_state(),
                  KeyCode::F8 if self.game.is_some() => self.load_state(),
@@ -7111,7 +8161,7 @@ index 301e984..0921a8d 100644
                  _ => {}
              }
          }
-@@ -882,12 +1496,66 @@ impl App {
+@@ -882,12 +1508,61 @@ impl App {
  
      /// takes in the controllers' buttons, a binding waiting for one takes it, and Home opens and closes the menu over the game
      fn poll_gamepads(&mut self) {
@@ -7129,13 +8179,13 @@ index 301e984..0921a8d 100644
 +                self.menus.toast = Some((if self.inset { "Both screens" } else { "Screens follow the game" }.to_owned(), Instant::now()));
 +            }
 +        }
-+        // X held half a second opens the controller's menu, during gameplay
-+        if let Some(down) = self.pad_panel.x_down {
-+            if !self.gamepads.holding(gilrs::Button::West) {
-+                self.pad_panel.x_down = None;
-+            } else if down.elapsed() >= pad_panel::HOLD {
-+                self.pad_panel.x_down = None;
-+                if self.context.gameplay {
+         for button in self.gamepads.poll() {
++            // the left stick clicked opens the controller's menu during gameplay, and closes it
++            // (X held did, but the game holds X for Paperize)
++            if button == gilrs::Button::LeftThumb && self.game.is_some() && self.menus.rebinding_pad.is_none() && !self.menus.over_game() {
++                if self.pad_panel.open {
++                    self.pad_panel.open = false;
++                } else if self.context.gameplay {
 +                    self.pad_panel.show();
 +                    let tabs = self.panel_tabs();
 +                    if !tabs.contains(&self.pad_panel.tab) {
@@ -7145,9 +8195,8 @@ index 301e984..0921a8d 100644
 +                } else {
 +                    self.menus.toast = Some(("Cheats open during gameplay".to_owned(), Instant::now()));
 +                }
++                continue;
 +            }
-+        }
-         for button in self.gamepads.poll() {
 +            if self.pad_panel.open && self.menus.rebinding_pad.is_none() && button != gilrs::Button::Mode {
 +                let rows = self.panel_rows(self.pad_panel.tab).len();
 +                let tabs = self.panel_tabs();
@@ -7155,10 +8204,6 @@ index 301e984..0921a8d 100644
 +                    self.panel_press(press);
 +                }
 +                continue;
-+            }
-+            if button == gilrs::Button::West && self.game.is_some() && !self.menus.over_game() {
-+                // a tap goes to the game like always, held it opens the menu
-+                self.pad_panel.x_down = Some(Instant::now());
 +            }
              if let Some(index) = self.menus.rebinding_pad.take() {
                  if let Some((_, bound)) = self.settings.pad.all_mut().into_iter().nth(index) {
@@ -7178,7 +8223,7 @@ index 301e984..0921a8d 100644
              } else if button == gilrs::Button::Mode && self.game.is_some() {
                  self.menus.menu_open = !self.menus.menu_open;
                  self.keyboard.release();
-@@ -895,6 +1563,17 @@ impl App {
+@@ -895,6 +1570,17 @@ impl App {
          }
      }
  
@@ -7196,7 +8241,7 @@ index 301e984..0921a8d 100644
      /// is the pointer busy w/ something other than the game
      fn pointer_taken(&self, consumed: bool) -> bool {
          consumed || self.game.is_none() || self.menus.menu_open || self.gui.as_ref().is_some_and(Gui::wants_pointer)
-@@ -904,7 +1583,10 @@ impl App {
+@@ -904,7 +1590,10 @@ impl App {
      fn touch(&mut self) {
          let Some(window) = &self.window else { return };
          let size = window.inner_size();
@@ -7208,7 +8253,7 @@ index 301e984..0921a8d 100644
          // w/ the top screen alone there's nothing to touch
          let Some(bottom) = bottom else {
              self.keyboard.touch(None);
-@@ -915,12 +1597,16 @@ impl App {
+@@ -915,12 +1604,16 @@ impl App {
          let inside = x >= 0.0 && y >= 0.0 && x < bottom.width && y < bottom.height;
          self.keyboard.touch((self.mouse_down && inside).then(|| {
              let (u, v) = (x / bottom.width, y / bottom.height);
@@ -7226,7 +8271,7 @@ index 301e984..0921a8d 100644
              (((u * 320.0) as u16).min(319), ((v * 240.0) as u16).min(239))
          }));
      }
-@@ -969,6 +1655,7 @@ impl App {
+@@ -969,6 +1662,7 @@ impl App {
      fn apply_settings(&mut self) {
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -7234,7 +8279,7 @@ index 301e984..0921a8d 100644
          if let Some(game) = &mut self.game {
              if game.system.gpu.interpolates() != self.active.frame_interpolation {
                  let on = game.system.set_interpolation(self.active.frame_interpolation);
-@@ -1036,6 +1723,12 @@ impl App {
+@@ -1036,6 +1730,12 @@ impl App {
          }
      }
  
@@ -7247,7 +8292,7 @@ index 301e984..0921a8d 100644
      /// puts the screens' arrangement and the window scale to use, sizing the window to them
      fn apply_layout(&mut self) {
          if let Some(backend) = &mut self.backend {
-@@ -1049,8 +1742,9 @@ impl App {
+@@ -1049,8 +1749,9 @@ impl App {
              self.layout = self.active.layout;
              self.orientation = self.active.orientation;
              self.top_shape = self.active.top_shape;
@@ -7258,7 +8303,7 @@ index 301e984..0921a8d 100644
                  backend.set_orientation(self.orientation.screen_orientation());
              }
              // a full screen or maximized window keeps its size, resizing it would take it out of that, full screen fits it on leaving
-@@ -1353,11 +2047,32 @@ impl App {
+@@ -1353,11 +2054,32 @@ impl App {
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
          let playing = self.game.is_some() && !self.paused && !self.menus.over_game() && !typing;
@@ -7294,7 +8339,7 @@ index 301e984..0921a8d 100644
          if fast {
              // the output waits out fast forward instead of running dry
              if let Some(audio) = &self.audio {
-@@ -1384,8 +2099,12 @@ impl App {
+@@ -1384,8 +2106,12 @@ impl App {
          }
  
          self.next_frame += FRAME_TIME;
@@ -7308,7 +8353,7 @@ index 301e984..0921a8d 100644
                  // n frames in one frame's time, never more than a frame behind
                  Some(times) => (self.next_frame - FRAME_TIME + FRAME_TIME / times).max(Instant::now() - FRAME_TIME),
                  // nothing to wait for
-@@ -1424,7 +2143,12 @@ impl App {
+@@ -1424,7 +2150,12 @@ impl App {
              }
              if let Some(window) = &self.window {
                  let title = match &self.game {
@@ -7322,7 +8367,7 @@ index 301e984..0921a8d 100644
                      None => "Zakuro".to_owned(),
                  };
                  window.set_title(&title);
-@@ -1443,19 +2167,140 @@ impl App {
+@@ -1443,19 +2174,147 @@ impl App {
  
      /// runs one frame of the game
      fn emulate(&mut self) {
@@ -7388,7 +8433,13 @@ index 301e984..0921a8d 100644
 +        } else {
 +            self.start_fast = false;
 +        }
-+        if peek {
++        // while the album's up, using it keeps it up: the album's own buttons, or a finger on it
++        let using = {
++            use zakuro_core::services::hid::PadState;
++            let album_keys = PadState::X | PadState::Y | PadState::L | PadState::R | PadState::UP | PadState::DOWN | PadState::LEFT | PadState::RIGHT;
++            input.buttons.intersects(album_keys) || input.touch.is_some()
++        };
++        if peek || (using && self.album_peek.is_some_and(|until| Instant::now() < until)) {
 +            self.album_peek = Some(Instant::now() + ALBUM_PEEK);
 +        }
 +        if self.active.invert_stick_x {
@@ -7445,7 +8496,8 @@ index 301e984..0921a8d 100644
 +            // the remaster's one screen: in battle the album sits as a panel along the top screen's bottom edge
 +            if let Some(remaster) = &self.remaster {
 +                if remaster.value("hud") == 1 && remaster.facts.battle != 0 && !self.inset && !self.bottom_off && view.name != "subtitles over the top screen" {
-+                    view = smart_layout::battle_panel(self.active.top_shape.width());
++                    // while Mario attacks, the top screen alone
++                    view = if remaster.scratch.get("mario_attacking") == Some(&1) { smart_layout::top_alone() } else { smart_layout::battle_panel(self.active.top_shape.width()) };
 +                }
 +                // and while exploring, the album only for a few seconds after a tap or SELECT
 +                let peeking = self.album_peek.is_some_and(|until| Instant::now() < until);
@@ -7464,7 +8516,7 @@ index 301e984..0921a8d 100644
          // the overlay reads the game the program was built on, not another one its library opened
          let ours = self.linked.as_ref().is_none_or(|linked| game.system.title.as_ref().is_some_and(|title| title.program_id() == linked.program_id()));
          if let Some(overlay) = self.overlay.as_mut().filter(|_| ours) {
-@@ -1611,6 +2456,11 @@ impl App {
+@@ -1611,6 +2470,11 @@ impl App {
      fn save_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -7476,7 +8528,7 @@ index 301e984..0921a8d 100644
          let Some(game) = &mut self.game else { return };
          let started = Instant::now();
          let saved = game.system.save_state().and_then(|bytes| {
-@@ -1622,6 +2472,8 @@ impl App {
+@@ -1622,6 +2486,8 @@ impl App {
          });
          match saved {
              Ok(()) => {
@@ -7485,7 +8537,7 @@ index 301e984..0921a8d 100644
                  log::info!("saved the state to {} in {:?}", path.display(), started.elapsed());
                  self.menus.toast = Some((format!("Saved to slot {slot}"), Instant::now()));
              }
-@@ -1635,17 +2487,25 @@ impl App {
+@@ -1635,17 +2501,25 @@ impl App {
      fn load_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -7513,7 +8565,7 @@ index 301e984..0921a8d 100644
                  self.menus.menu_open = false;
                  // the overlay's line was about the memory b4, the next frame gives the one about the state
                  self.overlay_corner = None;
-@@ -1658,6 +2518,520 @@ impl App {
+@@ -1658,6 +2532,521 @@ impl App {
          self.next_frame = Instant::now();
      }
  
@@ -7575,6 +8627,7 @@ index 301e984..0921a8d 100644
 +                }
 +                qol::remaster::Request::Splash(png) => self.menus.splash = Some((png, Instant::now())),
 +                qol::remaster::Request::Cue => self.menus.cue = Some(Instant::now()),
++                qol::remaster::Request::Minimap(map) => self.menus.minimap = map,
 +                qol::remaster::Request::Rumble(strong, weak, ms) => self.gamepads.rumble(strong, weak, ms),
 +                qol::remaster::Request::Textures => {
 +                    let (Some(data_dir), Some(id)) = (self.data_dir.clone(), self.program_id()) else { continue };
@@ -8034,7 +9087,7 @@ index 301e984..0921a8d 100644
      /// the file of the running game's cheats
      fn cheats_path(&self) -> Option<PathBuf> {
          let program_id = self.game.as_ref()?.system.title.as_ref()?.program_id();
-@@ -1683,6 +3057,7 @@ impl App {
+@@ -1683,6 +3072,7 @@ impl App {
              .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
              .map(ago);
          let program_id = self.program_id();
@@ -8042,7 +9095,7 @@ index 301e984..0921a8d 100644
          let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
          let show_fps = self.settings.show_fps;
          let game = self.game.as_ref().map(|game| (game.name.clone(), game.fps, game.system.recompiled.is_some()));
-@@ -1701,6 +3076,7 @@ impl App {
+@@ -1701,6 +3091,7 @@ impl App {
              game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
          });
          let corner = self.overlay_corner.clone().filter(|_| game.is_some());
@@ -8050,7 +9103,7 @@ index 301e984..0921a8d 100644
          let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);
          let mut actions = Vec::new();
          let overlay = gui.frame(window, |ui| {
-@@ -1725,6 +3101,9 @@ impl App {
+@@ -1725,6 +3116,9 @@ impl App {
              if let Some(request) = &keyboard {
                  actions.extend(menus.keyboard(ui.ctx(), request));
              }
@@ -8060,7 +9113,7 @@ index 301e984..0921a8d 100644
              actions.extend(menus.compiler_offer(ui.ctx()));
              menus.message(ui.ctx());
          });
-@@ -1848,3 +3227,22 @@ mod tests {
+@@ -1848,3 +3242,22 @@ mod tests {
          assert!(!skips_showing(false, true, true, 0), "paused");
      }
  }
@@ -8084,20 +9137,22 @@ index 301e984..0921a8d 100644
 +    }
 +}
 diff --git a/crates/zakuro/src/menus.rs b/crates/zakuro/src/menus.rs
-index d3478f8..c6fc5d9 100644
+index d3478f8..c7bf325 100644
 --- a/crates/zakuro/src/menus.rs
 +++ b/crates/zakuro/src/menus.rs
-@@ -65,6 +65,9 @@ pub enum Action {
+@@ -65,6 +65,11 @@ pub enum Action {
      CheatsFolder,
  }
  
 +/// how long the block's cue shines, in seconds
-+const CUE_LONG: f32 = 0.3;
++const CUE_LONG: f32 = 0.5;
++/// the shine's brightest, the moment to press: the remaster puts it up 20 frames before the hit, the window's middle is 10
++const CUE_PEAK: f32 = 10.0 / 60.0;
 +
  #[derive(Default)]
  pub struct Menus {
      /// the menu over a running game
-@@ -84,6 +87,11 @@ pub struct Menus {
+@@ -84,6 +89,13 @@ pub struct Menus {
      pub message: Option<String>,
      /// something to tell the user for a moment, over the game, and since when
      pub toast: Option<(String, std::time::Instant)>,
@@ -8105,23 +9160,26 @@ index d3478f8..c6fc5d9 100644
 +    pub splash: Option<(&'static [u8], std::time::Instant)>,
 +    /// the block's cue: a shine over Mario, since then
 +    pub cue: Option<std::time::Instant>,
++    /// the mini map: where Mario's walked in this room and where he is (x, depth), the remaster's when it has one on
++    pub minimap: Option<(Vec<[f32; 2]>, [f32; 2])>,
 +    splash_texture: Option<(usize, egui::TextureHandle)>,
      /// the slot states get saved to and loaded from, 1 to 9
      pub slot: u8,
      /// the multiplayer window, and the password typed in it
-@@ -414,6 +422,69 @@ impl Menus {
+@@ -414,6 +426,97 @@ impl Menus {
                  self.toast = None;
              }
          }
 +        if let Some(since) = self.cue {
 +            let age = since.elapsed().as_secs_f32();
 +            if age < CUE_LONG {
-+                // a four-point star flashing over where Mario stands in battle, growing then fading
++                // a four-point star on Mario's glove in battle, like the game's own before a hammer's best moment:
++                // growing till CUE_PEAK, the moment to press, a flash there, then fading
 +                let rect = ctx.content_rect();
-+                let center = egui::pos2(rect.left() + rect.width() * 0.16, rect.top() + rect.height() * 0.52);
-+                let grow = (age / 0.08).min(1.0);
++                let center = egui::pos2(rect.left() + rect.width() * 0.17, rect.top() + rect.height() * 0.6);
++                let grow = if age < CUE_PEAK { 0.25 + 0.75 * age / CUE_PEAK } else { 1.0 + 0.35 * (1.0 - (age - CUE_PEAK) / 0.08).max(0.0) };
 +                let fade = ((CUE_LONG - age) / 0.15).clamp(0.0, 1.0);
-+                let long = rect.height() * 0.11 * grow;
++                let long = rect.height() * 0.14 * grow;
 +                let thin = long * 0.22;
 +                let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("cue")));
 +                let gold = Color32::from_rgba_unmultiplied(255, 235, 120, (230.0 * fade) as u8);
@@ -8146,10 +9204,37 @@ index d3478f8..c6fc5d9 100644
 +                self.cue = None;
 +            }
 +        }
++        if let Some((trail, mario)) = &self.minimap {
++            // a square in the top right corner: the room as far as Mario's walked it, fit to the square, him a red dot
++            let rect = ctx.content_rect();
++            let side = rect.height() * 0.24;
++            let frame = egui::Rect::from_min_size(egui::pos2(rect.right() - side - rect.height() * 0.03, rect.top() + rect.height() * 0.12), Vec2::splat(side));
++            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("minimap")));
++            painter.rect_filled(frame, side * 0.08, Color32::from_rgba_unmultiplied(20, 30, 50, 170));
++            painter.rect_stroke(frame, side * 0.08, egui::Stroke::new(2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 200)), egui::StrokeKind::Inside);
++            let (mut low, mut high) = (*mario, *mario);
++            for point in trail {
++                for axis in 0..2 {
++                    low[axis] = low[axis].min(point[axis]);
++                    high[axis] = high[axis].max(point[axis]);
++                }
++            }
++            // the same scale both ways, at least 300 units across so a few steps don't fill it
++            let span = (high[0] - low[0]).max(high[1] - low[1]).max(300.0);
++            let middle = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
++            let inner = side * 0.84;
++            let at = |p: &[f32; 2]| frame.center() + Vec2::new((p[0] - middle[0]) / span * inner, (p[1] - middle[1]) / span * inner);
++            let path = Color32::from_rgba_unmultiplied(250, 230, 150, 220);
++            for pair in trail.windows(2) {
++                painter.line_segment([at(&pair[0]), at(&pair[1])], egui::Stroke::new(side * 0.035, path));
++            }
++            painter.circle_filled(at(mario), side * 0.05, Color32::from_rgb(230, 40, 40));
++            painter.circle_stroke(at(mario), side * 0.05, egui::Stroke::new(1.5, Color32::WHITE));
++        }
 +        if let Some((png, since)) = self.splash {
 +            let age = since.elapsed().as_secs_f32();
 +            if age < 1.1 {
-+                let key = png.as_ptr() as usize;
++                let key = png.len() ^ (png.as_ptr() as usize) << 1;
 +                if self.splash_texture.as_ref().map_or(true, |(had, _)| *had != key) {
 +                    if let Ok(image) = image::load_from_memory(png) {
 +                        let rgba = image.to_rgba8();
@@ -8179,7 +9264,7 @@ index d3478f8..c6fc5d9 100644
          if fast {
              egui::Area::new(egui::Id::new("fast forward"))
                  .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-8.0, 8.0))
-@@ -730,6 +801,8 @@ impl Menus {
+@@ -730,6 +833,8 @@ impl Menus {
                  filter(ui, &mut settings.filter);
                  integer_scale(ui, &mut settings.integer_scale);
                  top_shape(ui, &mut settings.top_shape);
@@ -8188,7 +9273,7 @@ index d3478f8..c6fc5d9 100644
                  stereo_3d(ui, &mut settings.stereo);
                  let stereo = settings.stereo != Stereo3d::Off;
                  ui.add_enabled_ui(stereo, |ui| depth_3d(ui, &mut settings.depth_3d));
-@@ -823,6 +896,23 @@ impl Menus {
+@@ -823,6 +928,23 @@ impl Menus {
                  }
                  ui.label(RichText::new("Drag with the right mouse button to tilt the console, for games that use the motion sensors.").weak());
  
@@ -8214,21 +9299,18 @@ index d3478f8..c6fc5d9 100644
                  egui::Grid::new("controller").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
 diff --git a/crates/zakuro/src/pad_panel.rs b/crates/zakuro/src/pad_panel.rs
 new file mode 100644
-index 0000000..112960a
+index 0000000..d114f75
 --- /dev/null
 +++ b/crates/zakuro/src/pad_panel.rs
-@@ -0,0 +1,487 @@
-+//! the controller's own menu over the game, X held half a second opens it during gameplay:
+@@ -0,0 +1,482 @@
++//! the controller's own menu over the game, the left stick clicked opens it during gameplay:
 +//! a Cheats tab, codes tested on this game, and a Debug tab of test spots to save and go back to,
 +//! LB and RB go from one tab to the other, the d-pad moves, A picks, B or X closes
 +
-+use std::time::{Duration, Instant};
 +
 +use gilrs::Button;
 +use zakuro_core::System;
 +
-+/// how long X is held to open it, a tap still goes to the game
-+pub const HOLD: Duration = Duration::from_millis(500);
 +/// Mario & Luigi: Dream Team Bros., Europe
 +pub const DREAM_TEAM_EU: u64 = 0x0004_0000_000D_9000;
 +/// Dream Team's modules where it's played, not set up: the two worlds, battles, minigames
@@ -8554,8 +9636,6 @@ index 0000000..112960a
 +    pub open: bool,
 +    pub tab: Tab,
 +    pub row: usize,
-+    /// since when X is held, till it opens or is let go
-+    pub x_down: Option<Instant>,
 +}
 +
 +/// what the menu shows, taken from the app each frame: each tab's rows, and where the game is
@@ -9236,10 +10316,10 @@ index 0000000..cd48a61
 +}
 diff --git a/crates/zakuro/src/qol/remaster.rs b/crates/zakuro/src/qol/remaster.rs
 new file mode 100644
-index 0000000..10e4199
+index 0000000..9347f35
 --- /dev/null
 +++ b/crates/zakuro/src/qol/remaster.rs
-@@ -0,0 +1,610 @@
+@@ -0,0 +1,615 @@
 +//! the remaster's engine, the same for every game: a game's profile (games/*.rs) lists its options, its cheats,
 +//! its achievements and what they do to its memory, this runs them each frame, keeps them between sessions,
 +//! and tells the app what to do for them (save a state, run faster, show a toast)
@@ -9372,6 +10452,8 @@ index 0000000..10e4199
 +    Textures,
 +    /// a quick shine over Mario: press now (the block's cue)
 +    Cue,
++    /// a mini map to show (where Mario's walked in this room, and where he is, as x and depth), or none to hide it
++    Minimap(Option<(Vec<[f32; 2]>, [f32; 2])>),
 +}
 +
 +pub struct Remaster {
@@ -9646,6 +10728,9 @@ index 0000000..10e4199
 +        self.tracker.save_loaded(self.frame);
 +        self.tracker.link.casual("Save states");
 +        self.in_battle = 0;
++        // code a game's options put in is looked at again (the state may have its own, or the game's own)
++        self.scratch.remove("target_patched");
++        self.scratch.remove("escape_patched");
 +        self.playing.clear();
 +        self.battle_over = None;
 +        self.fanfare = false;

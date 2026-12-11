@@ -1,6 +1,6 @@
 # Features
 
-Everything here lives in Zakuro's in-game menu: **hold X** on a controller, or press **F2** on a
+Everything here lives in Zakuro's in-game menu: **click the left stick** on a controller, or press **F2** on a
 keyboard. Switch tabs with LB/RB (Q/E or Page Up/Down on a keyboard), move with the D-pad or
 arrows, change a row with A (Enter). Settings are saved per game in
 `%APPDATA%\zakuro\qol\00040000000A5F00-*.toml`.
@@ -17,8 +17,13 @@ arrows, change a row with A (Enter). Settings are saved per game in
 | Boss checkpoint | Off / On | On | Saves a state the moment a boss battle starts. "Retry boss" loads it. |
 | Autosave | Off / 5 / 10 / 15 min | 10 min | A rotating save state (3 kept), never taken during a battle. "Load newest autosave" is in the Save states tab. |
 | Sticker drops | Off / Sometimes / Always | Sometimes | A chance of a free sticker after each win (Jump, Hammer, shiny ones, Mushroom, Fire or Ice Flower). It goes into an empty spot in your album; press START in the album to see it. |
-| Timed block | Off / Block / Block + counter | Block + counter | In battle, press A (B on an Xbox pad) just before an enemy's attack lands, a window of about a seventh of a second inside the game's own guard timing; holding it after is fine: no damage, and a "Blocked!" star pops up. With counter, the attacker loses 2 HP (never its last point, so the game still decides the win) and a "Countered!" star pops up. Slightly early or late is the game's own guard (1 less damage). Mashing A doesn't count. |
-| Block cue | Off / On | On | A quick gold shine over Mario (and a light buzz) when it's time to press for a counter. Each enemy's attack is learned the first time it lands (from when it leaves its spot to the hit), so the shine shows from its next attack on, and it's remembered between plays. No shine during Mario's own turn. |
+| Timed block | Off / Block / Block + counter | Block + counter | In battle, press A (B on an Xbox pad) just before an enemy's attack lands, a window of about a fifth of a second inside the game's own guard timing; holding it after is fine: no damage, and a "Blocked!" star pops up. With counter, the attacker loses 2 HP (never its last point, so the game still decides the win) and a "Countered!" star pops up. Slightly early or late is the game's own guard (1 less damage). Mashing A doesn't count. |
+| Warp to a level | Off / a level | Off | Cheats tab, for testing: pick a level by its name (all 6 worlds, Decalburg, Surfshine Harbour), the game restarts with your progress standing on it on the map (pick the same file, Continue, press A). |
+| TTYD pack's win banner | always | | The TTYD-style pack's "You got 0 Star Points!" picture always says 0, so it's always left out and the game's own banner shows; with Level-ups on, the real count is in the message after the battle. |
+| Widescreen edges | (with widescreen) | | With the top screen wider, the game is told the screen's that wide when it decides what's in view, so things at the sides don't pop in late. |
+| Choose target | Off / On | On | In battle, LT / RT (ZL / ZR) picks which enemy your stickers go for, before or after you pick the sticker. The game's own red marker moves to it and nobody moves: the one call an attack makes to the game's target picker first goes through a few lines of Zakuro's that put your pick in, and the picker itself is left as it is. Stickers that hit several enemies still hit them all. Off puts the game's own picker back. |
+| Mini map (test) | Off / On | Off | A proof of concept: a small map in the top right while exploring, drawing where Mario's walked in the room and a red dot for him. Fresh in each room, hidden in battles. |
+| Block cue | Off / On | On | A gold star shines on Mario's glove (and a light buzz) before an enemy's hit lands, brightest at the moment to press, from its very first attack: the remaster watches the enemy close in and works out when it'll reach Mario. Every enemy type, Bowser Jr. too. An attack that doesn't come over (a throw) gets it once its timing's been seen. No shine during Mario's own turn. |
 | Jump & Hammer never run out | Off / On | On | Out of battle, when your album has no Jump (or no Hammer) left, one comes back. |
 | Give back Jumps & Hammers after battle | Off / On | On | Plain Jump and Hammer stickers used in a battle come back to the same spot afterwards, so basic attacks are free (like the Sticker Comet mod's permanent basics). Shiny and other stickers are still used up. |
 | Difficulty | Normal / Hard / Very hard | Normal | Hard: enemies get 1.5x HP, each hit on Mario costs 1 more HP, and the coins a battle gives are halved. Very hard: 2x HP, +2 damage, a quarter of the coins. The remaster's own bonus coins aren't cut. |
