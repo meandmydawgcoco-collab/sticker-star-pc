@@ -1,11 +1,23 @@
 # sticker-star-pc
 
-**Paper Mario: Sticker Star** (Nintendo 3DS) running natively on **Windows**, with an optional
-**Remaster** layer: a live mini map, choose-your-target battles, timed blocks, battle rewards, level-ups, boss
+**Paper Mario: Sticker Star** (Nintendo 3DS) running natively on **Windows**, **Android**, **macOS** and **Linux**,
+with an optional **Remaster** layer: a live mini map, choose-your-target battles, timed blocks, battle rewards, level-ups, boss
 retry, autosave, a cheat menu, a list of what's left to find, and achievements. Built and tested with the
 European version.
 
-> **Version 1.0: bug hunters wanted!** Everything planned is in. All 40 levels were opened with a complete save
+| System | Download | Status |
+| --- | --- | --- |
+| **Windows** 10 / 11 (64-bit) | `Play-Sticker-Star-windows-x86_64.zip` | **Tested** |
+| **Android** 10 or newer (64-bit ARM) | `Play-Sticker-Star-android-arm64.apk` | **Tested in Android's phone emulator** (menus, walking, a battle, saving). Real phones: tell us yours! |
+| **macOS** 11 or newer (Apple silicon, Intel) | `Play-Sticker-Star-macos-arm64.dmg` / `-x86_64.dmg` (or `.zip`) | **Untested, needs community testing** |
+| **Linux** (64-bit PC) | `Play-Sticker-Star-linux-x86_64.AppImage` / `.tar.gz` | **Untested, needs community testing** |
+
+> **Have a Mac or a Linux PC? Please try it.** Those builds are made automatically and start on GitHub's machines, but
+> nobody has played the game on them yet. Tell us how it went, good or bad, in
+> [an issue](https://github.com/meandmydawgcoco-collab/sticker-star-pc/issues/new/choose) and attach `zakuro.log`
+> ([where it is](#where-saves-mods-and-the-log-are)).
+
+> **Bug hunters wanted!** Everything planned is in. All 40 levels were opened with a complete save
 > and dozens of battles fought by automated tests without a crash, but nobody has played the whole game start to
 > finish on it yet. If something breaks or looks off, please
 > [open an issue](https://github.com/meandmydawgcoco-collab/sticker-star-pc/issues/new/choose). Your saves are
@@ -60,8 +72,67 @@ Full list: [docs/FEATURES.md](docs/FEATURES.md). What players asked for and why:
 
 **With RecompLauncher:** add this repo; it asks for your game, recompiles it once, then plays.
 
-**By hand:** download the release zip, unzip it, double-click **Play Sticker Star.exe** and pick
-your decrypted game. The first time it recompiles the game for your PC (about 20 minutes).
+Or get the file for your system from [the newest release](https://github.com/meandmydawgcoco-collab/sticker-star-pc/releases/latest):
+
+### Windows
+
+Unzip it, double-click **Play Sticker Star.exe** and pick your decrypted game. The first time it recompiles the game for
+your PC (about 20 minutes).
+
+### Android
+
+The app needs two files from you: your decrypted game, and its **phone file**, the game turned into code for phones. A
+phone can't make that itself, so a computer does, once:
+
+1. **On a Windows PC:** unzip the Windows version and double-click **Make the phone file (Android).bat**. Pick your game.
+   After about 20 minutes a folder opens with a `.so` file in it. (On Linux or a Mac:
+   `zakuro --recompile-for-android <your game> <a folder> --download-compiler`.)
+2. **Copy to the phone** with a USB cable, into Download: your game and the `.so` file.
+3. **Install the app** by opening the `.apk` on the phone. Android asks whether to allow apps from there.
+4. **In the app:** **Add a game…**, pick your game. Then **Add phone file…**, pick the `.so`. Press **Play**.
+
+Without the phone file the game is much too slow to play. The phone file is made from your game: it's for
+you only, so please don't share it. Fast 3D needs Vulkan 1.1 or newer.
+
+**Touch controls:** the joystick is at the bottom left, A B X Y at the bottom right, L, R and LT / RT (which enemy to hit)
+along the top, Start and Select below. One button opens the Remaster menu, the one with the map shows or hides the mini map.
+The bottom screen is the 3DS's touch screen: tap and drag stickers right on it. Turn the phone sideways for a bigger
+picture. In the Remaster menu, **Display → Touch controls** changes their size and opacity, makes the joystick fixed or
+floating, sets its reach and dead zone, or hides it all. They hide by themselves while you use a controller.
+
+### macOS (untested)
+
+1. Get the `.dmg` for your Mac: `arm64` for Apple silicon (M1 and newer), `x86_64` for Intel. Open it and drag
+   **Play Sticker Star** onto Applications.
+2. Open it. macOS refuses the first time, since the app isn't signed by a registered developer. Open **System Settings →
+   Privacy & Security**, scroll down and click **Open Anyway**.
+3. Choose the folder your decrypted game is in, then press **Recompile** on the game (about 20 minutes, once). With no C
+   compiler it offers to download Zig, a free one. Then play.
+
+Nothing else to install: MoltenVK, which draws the 3D, comes inside the app.
+
+### Linux (untested)
+
+```bash
+chmod +x Play-Sticker-Star-linux-x86_64.AppImage
+./Play-Sticker-Star-linux-x86_64.AppImage
+```
+
+Or unpack the `.tar.gz` and start `./zakuro`. Then the same as step 3 on macOS. It needs a system as new as Ubuntu 22.04
+(glibc 2.35), ALSA (`libasound2`, `alsa-lib`) and, for fast 3D, a graphics driver with Vulkan.
+
+### Where saves, mods and the log are
+
+| System | Folder |
+| --- | --- |
+| Windows | `%APPDATA%\zakuro` |
+| Android | `Android/data/io.github.stickerstarpc/files/zakuro`, or **Play Sticker Star** in the phone's Files app |
+| macOS | `~/Library/Application Support/zakuro` |
+| Linux | `~/.local/share/zakuro` |
+
+Removing the Android app deletes its saves. Copy that folder first if you want to keep them.
+
+## Mods (Windows scripts)
 
 **TTYD-style pack (optional, bring your own download):**
 
@@ -92,7 +163,9 @@ applies `zakuro-patch/sticker-star.patch` and builds it:
 powershell -ExecutionPolicy Bypass -File scripts\build-zakuro.ps1
 ```
 
-`scripts\make-release.ps1` builds the release zip. The remaster code is in the patch:
+On Linux and macOS it's `scripts/build-zakuro.sh`. The release files come from `scripts\make-release.ps1` (Windows),
+`scripts/make-release.sh` (Linux, macOS) and `scripts/build-android.sh` (Android, needs the SDK and NDK), and
+[GitHub makes all of them](.github/workflows/release.yml) on every push. The remaster code is in the patch:
 `crates/zakuro/src/qol/` is the reusable part (options, achievements, RecompLauncher link, file
 tracking, presets), `crates/zakuro/src/games/sticker_star.rs` and `star_map.rs` are everything about this game. The mini
 map's icons are drawn from plain shapes by `scripts/make_map_icons.py`.
@@ -102,7 +175,8 @@ map's icons are drawn from plain shapes by `scripts/make_map_icons.py`.
 Play it, try odd things, and tell us what breaks. Especially useful: whole worlds played through, boss battles, long
 sessions, other PCs and graphics cards, and the items under "Not tested yet" in
 [docs/TESTING.md](docs/TESTING.md). Please never attach game files or save states to an issue; a description, a
-screenshot and `zakuro.log` (in `%APPDATA%\zakuro`) are enough.
+screenshot and `zakuro.log` ([where it is](#where-saves-mods-and-the-log-are)) are enough. From a Mac, Linux or a phone,
+"it works" is just as useful: say which computer or phone it was.
 
 ## Credits
 

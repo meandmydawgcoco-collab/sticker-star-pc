@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for helping! **Please don't attach any game files**: no ROMs or CIAs, no game data, no recompiled
-        `.dll`, and no Zakuro save states (`.state` files hold a copy of the game's memory). Your words, a screenshot or
+        `.dll`, `.so` or `.dylib`, and no Zakuro save states (`.state` files hold a copy of the game's memory). Your words, a screenshot or
         video, and `zakuro.log` are what helps.
   - type: textarea
     id: what
@@ -35,15 +35,15 @@ body:
   - type: input
     id: pc
     attributes:
-      label: Your PC
-      placeholder: "ROG Ally / RTX 3060, Windows 11"
+      label: Your computer or phone
+      placeholder: "ROG Ally, Windows 11 / Pixel 8, Android 15 / MacBook Air M2, macOS 15 / Steam Deck"
   - type: input
     id: version
     attributes:
       label: Version, and game region
-      placeholder: "v1.0.0, European"
+      placeholder: "v1.1.0, European"
   - type: textarea
     id: log
     attributes:
       label: Log
-      description: "Drag in `zakuro.log` from `%APPDATA%\\zakuro` (right after it happened, before starting the game again). Check it for your user name first if you mind that."
+      description: "Drag in `zakuro.log` from Zakuro's folder: `%APPDATA%\\zakuro` on Windows, `~/Library/Application Support/zakuro` on a Mac, `~/.local/share/zakuro` on Linux, Play Sticker Star in an Android phone's Files app (right after it happened, before starting the game again). Check it for your user name first if you mind that."

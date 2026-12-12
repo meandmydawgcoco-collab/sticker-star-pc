@@ -17223,7 +17223,7 @@ index 0000000..1c963e8
 +    }
 +}
 diff --git a/crates/zakuro/src/recompile.rs b/crates/zakuro/src/recompile.rs
-index 6d8b6b7..5a8fabf 100644
+index 6d8b6b7..33d6ca2 100644
 --- a/crates/zakuro/src/recompile.rs
 +++ b/crates/zakuro/src/recompile.rs
 @@ -150,6 +150,115 @@ impl Job {
@@ -17342,17 +17342,20 @@ index 6d8b6b7..5a8fabf 100644
  /// recompiles the game at rom, its code and its modules the way its update and its mods in data_dir leave them when they change any
  #[allow(clippy::too_many_arguments)]
  fn recompile(
-@@ -383,6 +492,42 @@ mod tests {
+@@ -383,6 +492,51 @@ mod tests {
          std::fs::remove_file(rom).unwrap();
      }
  
-+    /// a made-up game's phone file is an arm64 library that asks nothing of the phone, made w/ Zig like a player's
++    /// a made-up game's phone file is an arm64 library that asks only for what Android has, made w/ Zig like a player's
 +    /// not run by itself since it downloads Zig: cargo test -- --ignored phone_file
 +    #[test]
 +    #[ignore = "downloads Zig"]
-+    fn a_phone_file_needs_nothing_from_the_phone() {
-+        // mov r0, #5; add r1, r0, r0; ldr r2, [r1]; udiv-free math and a float or two; bx lr
-+        let words = [0xE3A0_0005u32, 0xE080_1000, 0xE591_2000, 0xE093_4005, 0xEE00_0A10, 0xEEB8_0AC0, 0xEE30_0A00, 0xE12F_FF1E];
++    fn a_phone_file_needs_only_what_phones_have() {
++        // mov, add, ldr, adds, then vmov, vcvt, vadd, vsqrt and vabs of a float, vsqrt and vabs of a double, clz, rev, bx lr
++        let words = [
++            0xE3A0_0005u32, 0xE080_1000, 0xE591_2000, 0xE093_4005, 0xEE00_0A10, 0xEEB8_0AC0, 0xEE30_0A00, 0xEEB1_0AC0, 0xEEB0_0AC0,
++            0xEEB1_0BC0, 0xEEB0_0BC0, 0xE16F_3F14, 0xE6BF_3F33, 0xE12F_FF1E,
++        ];
 +        let mut code: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
 +        code.resize(0x1000, 0);
 +        let rom = rom("phone-file", &code, &[]);
@@ -17366,20 +17369,26 @@ index 6d8b6b7..5a8fabf 100644
 +        assert_eq!(&bytes[..5], b"\x7fELF\x02");
 +        // a shared library for arm64
 +        assert_eq!((half(16), half(18)), (3, 183));
-+        // its sections' dynamic symbols all have a place of their own, and no other library is asked for
++        // the functions and libraries it asks the phone for
 +        let (table, each, count) = (long(40), usize::from(half(58)), usize::from(half(60)));
-+        let sections: Vec<(u32, usize, usize)> = (0..count)
-+            .map(|i| table + i * each)
-+            .map(|at| (u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()), long(at + 24), long(at + 32)))
-+            .collect();
++        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
++        // each section's kind, place, size, and the section its names are in
++        let sections: Vec<(u32, usize, usize, usize)> =
++            (0..count).map(|i| table + i * each).map(|at| (word(at + 4), long(at + 24), long(at + 32), word(at + 40) as usize)).collect();
++        let name = |names: usize, at: usize| -> String {
++            let start = sections[names].1 + at;
++            bytes[start..].iter().take_while(|byte| **byte != 0).map(|byte| *byte as char).collect()
++        };
 +        const DYNAMIC: u32 = 6;
 +        const SYMBOLS: u32 = 11;
-+        let (_, at, size) = *sections.iter().find(|section| section.0 == SYMBOLS).unwrap();
-+        let missing = (1..size / 24).filter(|i| half(at + i * 24 + 6) == 0).count();
-+        assert_eq!(missing, 0, "it asks for functions");
-+        let (_, at, size) = *sections.iter().find(|section| section.0 == DYNAMIC).unwrap();
-+        let needed = (0..size / 16).filter(|i| long(at + i * 16) == 1).count();
-+        assert_eq!(needed, 0, "it asks for libraries");
++        let (_, at, size, names) = *sections.iter().find(|section| section.0 == SYMBOLS).unwrap();
++        let functions: Vec<String> = (1..size / 24).map(|i| at + i * 24).filter(|at| half(at + 6) == 0).map(|at| name(names, word(at) as usize)).collect();
++        let phones_have = ["memcpy", "memset", "memmove", "sqrt", "sqrtf", "fabs", "__cxa_finalize", "__cxa_atexit", "__register_atfork"];
++        assert!(functions.iter().all(|function| phones_have.contains(&function.as_str())), "it asks for {functions:?}");
++        let (_, at, size, names) = *sections.iter().find(|section| section.0 == DYNAMIC).unwrap();
++        let libraries: Vec<String> = (0..size / 16).map(|i| at + i * 16).filter(|at| long(*at) == 1).map(|at| name(names, long(at + 8))).collect();
++        assert!(libraries.iter().all(|library| library == "libc.so" || library == "libdl.so"), "it asks for {libraries:?}");
++        println!("it asks for {functions:?} of {libraries:?}");
 +    }
 +
      #[test]
@@ -18267,18 +18276,18 @@ index 0000000..59789f9
 +    }
 +}
 diff --git a/crates/zakuro/src/zig.rs b/crates/zakuro/src/zig.rs
-index 5199c13..379ffc2 100644
+index 5199c13..44271be 100644
 --- a/crates/zakuro/src/zig.rs
 +++ b/crates/zakuro/src/zig.rs
 @@ -60,6 +60,15 @@ pub fn installed(tools: &Path) -> Option<Compiler> {
      program.is_file().then(|| Compiler::new(program, &["cc"]))
  }
  
-+/// the compiler's way of making a library for an Android phone: the generated code calls no function of a C library,
-+/// so one made for another Linux loads there as long as nothing's linked to it
++/// the compiler's way of making a library for an Android phone: made for another Linux, it asks for nothing but a
++/// libc.so to copy memory w/, and Android's own C library goes by that name too
 +pub fn for_android(zig: Compiler) -> Compiler {
 +    let mut compiler = zig;
-+    let target = ["-target", "aarch64-linux-musl", "-mcpu=generic", "-fPIC", "-fvisibility=hidden", "-nostdlib", "-Wl,-z,max-page-size=16384"];
++    let target = ["-target", "aarch64-linux-musl", "-mcpu=generic", "-fPIC", "-fvisibility=hidden", "-Wl,-z,max-page-size=16384"];
 +    compiler.leading.extend(target.map(str::to_owned));
 +    compiler
 +}

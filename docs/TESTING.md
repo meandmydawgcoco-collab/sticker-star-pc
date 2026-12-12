@@ -1,9 +1,43 @@
 # Testing report
 
+**Windows: tested. Android: tested in Android's emulator, not on a real phone yet. macOS and Linux: untested, they need
+you.**
+
 Tested on Windows 11 with the European game (00040000000A5F00), mostly headless (Zakuro running
 without a window, driven by scripts, with screenshots and memory reads checked after). **Only what
 is marked PASS was actually seen working.** Things that were only written, or only tested with a
 simulated battle, say so.
+
+## Version 1.1: Android, macOS and Linux
+
+| System | Status |
+| --- | --- |
+| **Windows** | **Tested** |
+| **Android** | **Tested** in Android's emulator (Android 15, the x86-64 build of the same app). Nobody has reported a real phone yet |
+| **macOS** (arm64 and x86_64) | **Untested, needs community testing.** Built by GitHub, and starts there |
+| **Linux** (x86_64) | **Untested, needs community testing.** Built by GitHub, and starts there |
+
+**Have a Mac or a Linux PC? Please play it and open an issue**, with what computer it is, what worked, what didn't, and
+`zakuro.log` (macOS: `~/Library/Application Support/zakuro`, Linux: `~/.local/share/zakuro`). Never attach game files or
+save states.
+
+| What, on Android | How it was checked | Result |
+| --- | --- | --- |
+| Adding the game and its phone file | Both picked with the phone's own file picker, copied in and recognised | PASS |
+| Speed | 60 pictures a second at the title, about 45 to 60 in the menus and a level, at 2x resolution with the mini map on. The emulator shares a PC, a phone will differ | PASS |
+| Joystick and buttons | Walked World 1 with the joystick; A, X, Start, mini map and menu buttons pressed | PASS |
+| The bottom screen by finger | The save file picked, the album opened, stickers tapped, "All set?" answered | PASS |
+| A whole battle by touch | Walked into two Goombas, picked Jump, pressed A in time, took a hit, won: coins, healing, the Jumps given back, an achievement | PASS |
+| The Remaster menu by finger | Tabs, pages, scrolling, changing values, the Back key, a save state | PASS |
+| Upright and sideways | Turned while playing: it goes on, and the buttons move | PASS |
+| Leaving and coming back | Home, then the app again: the game waits and goes on | PASS |
+| Phones without newer Vulkan | Run with only Vulkan 1.1 and without the extensions it would rather have | PASS (on a PC's graphics card) |
+
+| What, elsewhere | How it was checked | Result |
+| --- | --- | --- |
+| Faster 3D | The game reuses one piece of memory for both screens, which made the 3D wait for copies four or five times a picture. No more: about twice as fast in headless runs. Pictures compared with and without it over battles, Paperize, levels and menus: the same | PASS |
+| The phone file | Made on a PC from the real game with Android's own compiler: that's the one played in the emulator. Players get Zig: GitHub makes a made-up game's file with it on every build, and a small library made with it loaded and worked in the emulator. The real game's made with Zig hasn't been played yet | PASS (Android's compiler), partly (Zig) |
+| Unit tests | `cargo test --release -p zakuro` on Windows | PASS, 100 of 100 |
 
 ## Version 1.0
 
@@ -82,6 +116,8 @@ Run with a save that has everything in it, warped from level to level.
 
 ## Not tested yet
 
+- **macOS and Linux**, beyond starting.
+- **Real Android phones**: speed, heat, sound, other makers' graphics drivers, controllers, and Paperize by finger.
 - **The whole game from start to finish.** Levels were opened one by one with a complete save; nobody has played
   the story through on this yet.
 - **Boss battles for real.** Bosses were only simulated, except the Bowser Jr. battle the block cue was tried in.

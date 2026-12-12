@@ -1,7 +1,7 @@
 Paper Mario: Sticker Star on PC (Remaster)  --  BRING YOUR OWN GAME
 ====================================================================
 
-Version 1.0. Found a bug? Please tell us (never attach game files or save states):
+Version 1.1. Found a bug? Please tell us (never attach game files or save states):
   https://github.com/meandmydawgcoco-collab/sticker-star-pc/issues
 Your saves are backed up automatically at every start.
 
@@ -13,6 +13,10 @@ dumped from your own 3DS with GodMode9.
 3. The first time, it recompiles the game into PC code (about 20 minutes).
    If gcc isn't installed, it offers to install it (MSYS2, about 500 MB).
    After that, every click goes straight to playing.
+
+Playing on an Android phone: double-click "Make the phone file (Android).bat", pick your game and wait about 20 minutes.
+  Copy the .so file it makes and your game to the phone by USB, install the app (the .apk on the release page),
+  then "Add a game" and "Add phone file" in it. The .so is made from your game: please don't share it.
 
 Controls: your controller works like the 3DS's buttons.
   Left stick click, playing .. Remaster menu: options, cheats, progress, display, save states
