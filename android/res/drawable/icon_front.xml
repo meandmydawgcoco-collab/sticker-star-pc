@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- a star sticker with its white edge and a play mark -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#40000000" android:strokeColor="#40000000" android:strokeWidth="9" android:strokeLineJoin="round" android:pathData="M55.50,34.00L63.26,47.32L78.33,50.58L68.05,62.08L69.61,77.42L55.50,71.20L41.39,77.42L42.95,62.08L32.67,50.58L47.74,47.32z" />
+    <path android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="9" android:strokeLineJoin="round" android:pathData="M54.00,32.00L61.76,45.32L76.83,48.58L66.55,60.08L68.11,75.42L54.00,69.20L39.89,75.42L41.45,60.08L31.17,48.58L46.24,45.32z" />
+    <path android:fillColor="#FFC93C" android:strokeColor="#FFC93C" android:strokeWidth="3" android:strokeLineJoin="round" android:pathData="M54.00,33.50L61.29,45.97L75.40,49.05L65.79,59.83L67.23,74.20L54.00,68.40L40.77,74.20L42.21,59.83L32.60,49.05L46.71,45.97z" />
+    <path android:fillColor="#6B4020" android:pathData="M49.5,48.5L62,56L49.5,63.5z" />
+</vector>

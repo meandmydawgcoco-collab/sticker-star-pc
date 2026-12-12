@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Play Sticker Star
+Comment=Paper Mario: Sticker Star from your own copy, with the remaster's extras
+Exec=zakuro %f
+Icon=sticker-star-pc
+Categories=Game;
+Terminal=false

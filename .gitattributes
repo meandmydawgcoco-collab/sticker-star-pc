@@ -1,2 +1,6 @@
 # the Zakuro patch must keep its line endings or it will not apply
 *.patch -text
+# these run on Linux and macOS, whatever Git converts on Windows
+*.sh text eol=lf
+*.desktop text eol=lf
+*.yml text eol=lf

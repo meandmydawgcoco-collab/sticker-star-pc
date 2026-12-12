@@ -1,6 +1,6 @@
 # Builds the release zip: the patched zakuro.exe, PlayStickerStar.exe and the licenses. NO game files.
-#   powershell -ExecutionPolicy Bypass -File scripts\make-release.ps1 1.0.0
-param([string]$Version = '1.0.0')
+#   powershell -ExecutionPolicy Bypass -File scripts\make-release.ps1 1.1.0
+param([string]$Version = '1.1.0')
 $ErrorActionPreference = 'Continue'
 $repo = Split-Path -Parent $PSScriptRoot
 # the builder's own folders stay out of the exes (panic messages and debug info name source files)
@@ -12,12 +12,13 @@ cargo build --release
 $built = $LASTEXITCODE
 Pop-Location
 if ($built -ne 0) { exit 1 }
-$name = "sticker-star-pc-v$Version-windows-x64"
+$name = 'Play-Sticker-Star-windows-x86_64'
 $out = Join-Path $repo "dist\$name"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item (Join-Path $repo 'zakuro\target\release\zakuro.exe') $out
 Copy-Item (Join-Path $repo 'launcher\target\release\PlayStickerStar.exe') (Join-Path $out 'Play Sticker Star.exe')
+Copy-Item (Join-Path $repo 'packaging\Make the phone file (Android).bat') $out
 # RecompLauncher reads it from the top of the zip, next to zakuro.exe
 Copy-Item (Join-Path $repo 'recomplauncher.json') $out
 Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $out 'LICENSE.txt')
@@ -26,4 +27,4 @@ Copy-Item (Join-Path $repo 'scripts\install-ttyd-pack.ps1') $out
 Copy-Item (Join-Path $repo 'scripts\install-mod.ps1') $out
 Copy-Item (Join-Path $repo 'RELEASE-README.txt') (Join-Path $out 'README.txt')
 Compress-Archive -Path "$out\*" -DestinationPath (Join-Path $repo "dist\$name.zip") -Force
-Write-Output "Made dist\$name.zip"
+Write-Output "Made dist\$name.zip (version $Version)"

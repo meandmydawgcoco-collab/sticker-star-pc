@@ -21,7 +21,7 @@ foreach ($tool in 'git', 'cargo') {
 if (-not (Test-Path $zakuro)) {
     Write-Host "Downloading Zakuro $tag..."
     # kept w/ the line endings the patch was made against, whatever Git's set to convert
-    git -c core.autocrlf=false clone --depth 1 --branch $tag https://github.com/fearkov/zakuro.git $zakuro
+    git clone --config core.autocrlf=false --depth 1 --branch $tag https://github.com/fearkov/zakuro.git $zakuro
     if ($LASTEXITCODE -ne 0) { exit 1 }
 }
 

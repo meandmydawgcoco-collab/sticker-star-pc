@@ -37,6 +37,9 @@ fn run() -> Result<(), String> {
     if title != TESTED_TITLE {
         println!("Note: this is title {title}. It was tested with the European version ({TESTED_TITLE}); yours should work, but nobody has checked yet.");
     }
+    if std::env::args().any(|arg| arg == "--phone-file") {
+        return phone_file(&zakuro, &rom, &here);
+    }
     // Sticker Star plays from the game alone (an update beside it is still found by Zakuro)
     let update: Option<PathBuf> = None;
 
@@ -64,6 +67,32 @@ fn run() -> Result<(), String> {
         play.arg("--update").arg(update);
     }
     play.spawn().map_err(|e| format!("couldn't start Zakuro, {e}"))?;
+    Ok(())
+}
+
+/// recompiles the game for an Android phone, a file the app there takes in to run at full speed
+fn phone_file(zakuro: &Path, rom: &Path, here: &Path) -> Result<(), String> {
+    let folder = here.join("phone file");
+    println!();
+    println!("Making your game's phone file, for the Android app. This takes about 20 minutes.");
+    println!("It's made from your own game with the free Zig compiler, which gets downloaded the first time (about 100 MB).");
+    let status = Command::new(zakuro)
+        .arg("--recompile-for-android")
+        .arg(rom)
+        .arg(&folder)
+        .arg("--download-compiler")
+        .env("RUST_LOG", "warn")
+        .status()
+        .map_err(|e| format!("couldn't start Zakuro, {e}"))?;
+    if !status.success() {
+        return Err("the phone file couldn't be made. The messages above say why.".into());
+    }
+    println!();
+    println!("Done. Copy the .so file in this folder to your phone with a USB cable, then add it in the app:");
+    println!("  {}", folder.display());
+    println!("It's made from your game, so it's only for you: please don't share it.");
+    let _ = Command::new("explorer").arg(&folder).spawn();
+    pause();
     Ok(())
 }
 

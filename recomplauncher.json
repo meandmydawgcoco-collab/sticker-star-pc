@@ -11,29 +11,32 @@
     }
   ],
   "prepare": {
-    "program": ["zakuro.exe"],
+    "program": ["zakuro.exe", "zakuro", "Play-Sticker-Star-linux-x86_64.AppImage", "Play Sticker Star.app"],
     "args": ["--recompile", "{input:game}"],
-    "label": "Recompiling the game's code for your PC (about 20 minutes, once)",
-    "done": ["{config}/3dsrecomp/00040000000A5F00.dll"],
+    "label": "Recompiling the game's code for your computer (about 20 minutes, once)",
     "options": [
       {
         "id": "zig",
-        "label": "Download the Zig compiler if this PC has none",
-        "note": "About 50 MB, only when no C compiler (gcc or clang) is found. Zig is free and open source.",
-        "os": ["windows"],
+        "label": "Download the Zig compiler if this computer has none",
+        "note": "About 50 to 100 MB, only when no C compiler (gcc or clang) is found. Zig is free and open source.",
         "args": ["--download-compiler"]
       }
     ]
   },
   "start": {
-    "program": ["zakuro.exe"],
+    "program": ["zakuro.exe", "zakuro", "Play-Sticker-Star-linux-x86_64.AppImage", "Play Sticker Star.app"],
     "args": ["--fullscreen", "{input:game}"]
   },
-  "saves": ["{config}/zakuro/user/savedata/00040000000A5F00"],
+  "saves": ["{appdata}/zakuro/user/savedata/00040000000A5F00"],
   "folders": {
-    "logs": [{ "path": "{config}/zakuro" }],
-    "mods": [{ "path": "{config}/zakuro/mods/00040000000A5F00" }],
-    "backups": [{ "path": "{config}/zakuro/backups/00040000000A5F00" }]
+    "logs": [{ "path": "{appdata}/zakuro" }],
+    "mods": [{ "path": "{appdata}/zakuro/mods/00040000000A5F00" }],
+    "backups": [{ "path": "{appdata}/zakuro/backups/00040000000A5F00" }]
+  },
+  "system": {
+    "windows": { "version": "10" },
+    "linux": { "glibc": "2.35" },
+    "macos": { "version": "11" }
   },
   "actions": [
     { "id": "logs", "label": "Zakuro's folder", "help": "Settings, save states, remaster options and logs.", "open": "logs" },

@@ -1,8 +1,16 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index b883996..84b67ba 100644
+index b883996..11bfbbd 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -4666,6 +4666,7 @@ dependencies = [
+@@ -4658,6 +4658,7 @@ dependencies = [
+  "glutin-winit",
+  "hidapi",
+  "image",
++ "jni 0.21.1",
+  "log",
+  "nokhwa",
+  "raw-window-handle",
+@@ -4666,6 +4667,7 @@ dependencies = [
   "serde",
   "sha2",
   "toml",
@@ -10,6 +18,66 @@ index b883996..84b67ba 100644
   "winit",
   "zakuro-common",
   "zakuro-core",
+@@ -4673,6 +4675,14 @@ dependencies = [
+  "zakuro-gpu",
+ ]
+ 
++[[package]]
++name = "zakuro-android"
++version = "0.2.33"
++dependencies = [
++ "winit",
++ "zakuro",
++]
++
+ [[package]]
+ name = "zakuro-common"
+ version = "0.2.33"
+diff --git a/Cargo.toml b/Cargo.toml
+index e4aba14..b57248a 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -7,6 +7,7 @@ members = [
+     "crates/zakuro-gpu",
+     "crates/zakuro-core",
+     "crates/zakuro",
++    "crates/zakuro-android",
+ ]
+ 
+ [workspace.package]
+diff --git a/crates/zakuro-android/Cargo.toml b/crates/zakuro-android/Cargo.toml
+new file mode 100644
+index 0000000..60ac428
+--- /dev/null
++++ b/crates/zakuro-android/Cargo.toml
+@@ -0,0 +1,14 @@
++[package]
++name = "zakuro-android"
++version.workspace = true
++edition.workspace = true
++license.workspace = true
++description = "Zakuro as the library an Android app's activity starts, empty on anything else"
++
++[lib]
++name = "zakuro_android"
++crate-type = ["cdylib"]
++
++[target.'cfg(target_os = "android")'.dependencies]
++zakuro = { path = "../zakuro" }
++winit = { version = "0.30", features = ["android-native-activity"] }
+diff --git a/crates/zakuro-android/src/lib.rs b/crates/zakuro-android/src/lib.rs
+new file mode 100644
+index 0000000..ab50a48
+--- /dev/null
++++ b/crates/zakuro-android/src/lib.rs
+@@ -0,0 +1,7 @@
++//! what the Android app's activity (PlayActivity.java) loads: it starts Zakuro on a thread of its own
++
++#[cfg(target_os = "android")]
++#[unsafe(no_mangle)]
++fn android_main(app: winit::platform::android::activity::AndroidApp) {
++    zakuro::run_android(app);
++}
 diff --git a/crates/zakuro-core/src/cheats.rs b/crates/zakuro-core/src/cheats.rs
 index 1916d1a..e4e0c31 100644
 --- a/crates/zakuro-core/src/cheats.rs
@@ -240,6 +308,22 @@ index a5c9eaf..e35a405 100644
              Ok(Some(changes)) => log::info!(
                  "mods over the update's files: {} replaced, {} added, {} patched, {} removed",
                  changes.replaced,
+diff --git a/crates/zakuro-core/src/recompiled.rs b/crates/zakuro-core/src/recompiled.rs
+index 514e86f..df26e6e 100644
+--- a/crates/zakuro-core/src/recompiled.rs
++++ b/crates/zakuro-core/src/recompiled.rs
+@@ -20,6 +20,11 @@ pub fn installed(program_id: u64) -> Option<std::path::PathBuf> {
+     recomp_abi::installed(program_id)
+ }
+ 
++/// where a title's lib goes to be found, whether there's one yet or not
++pub fn place(program_id: u64) -> Option<std::path::PathBuf> {
++    Some(recomp_abi::library_dir()?.join(recomp_abi::library_name(program_id)))
++}
++
+ /// is the lib at path worth rebuilding, from an older 3dsrecomp than this build has or not running at all
+ pub fn outdated(path: &Path) -> bool {
+     !recomp_abi::Library::open(path).is_ok_and(|code| code.generation() >= recomp_abi::GENERATION)
 diff --git a/crates/zakuro-core/src/services/fs.rs b/crates/zakuro-core/src/services/fs.rs
 index 0e0f752..d46fc78 100644
 --- a/crates/zakuro-core/src/services/fs.rs
@@ -762,13 +846,16 @@ zhMf7n3G=<9+P+zBWz;*2?p=&}KS!5~divzdkMDr*G1l`7bk`Ga={58{Ape$ri7g*7
 yucw$!Wc2X{y8I1kUB5y%Pd?tsuhHc<@T%OqH-TKhJ174ZurK|7bG7|H(Ek9kgUYS|
 
 diff --git a/crates/zakuro-gpu/src/backend/mod.rs b/crates/zakuro-gpu/src/backend/mod.rs
-index b60cb43..eee978d 100644
+index b60cb43..70de60a 100644
 --- a/crates/zakuro-gpu/src/backend/mod.rs
 +++ b/crates/zakuro-gpu/src/backend/mod.rs
-@@ -98,6 +98,58 @@ pub enum ScreenLayout {
+@@ -98,6 +98,73 @@ pub enum ScreenLayout {
      BottomOnly,
      /// the top screen big, the bottom one small at its lower right
      LargeTop,
++    /// the top screen big, the bottom one smaller and centered under it, which leaves both sides of a wide screen
++    /// free for a phone's touch controls
++    TallTop,
 +    /// the top screen alone, w/ the bottom one small over its lower right corner
 +    TopWithInset,
 +    /// the top screen alone, w/ the part of the bottom one set_bottom_piece names drawn where it says over it
@@ -788,6 +875,18 @@ index b60cb43..eee978d 100644
 +/// the part of the bottom screen TopWithPiece shows from now on, none shows the top screen alone
 +pub fn set_bottom_piece(piece: Option<BottomPiece>) {
 +    *BOTTOM_PIECE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = piece;
++}
++
++static AREA: std::sync::Mutex<[f32; 4]> = std::sync::Mutex::new([0.0, 0.0, 1.0, 1.0]);
++
++/// the part of the window the screens go in from now on, x, y, width and height as fractions of it: a phone held
++/// upright keeps its lower part for the touch controls
++pub fn set_area(area: [f32; 4]) {
++    *AREA.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = area;
++}
++
++pub fn area() -> [f32; 4] {
++    *AREA.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 +}
 +
 +static BACKDROP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -824,26 +923,61 @@ index b60cb43..eee978d 100644
  }
  
  /// the orientation of both screens, north is up
-@@ -160,7 +212,7 @@ impl ScreenLayout {
+@@ -160,8 +227,9 @@ impl ScreenLayout {
          match self {
              ScreenLayout::Stacked => (top_width.max(320.0), 480.0),
              ScreenLayout::SideBySide => (top_width + 320.0, 240.0),
 -            ScreenLayout::TopOnly => (top_width, 240.0),
 +            ScreenLayout::TopOnly | ScreenLayout::TopWithInset | ScreenLayout::TopWithPiece => (top_width, 240.0),
              ScreenLayout::BottomOnly => (320.0, 240.0),
++            ScreenLayout::TallTop => (top_width.max(320.0 * TALL_TOP_BOTTOM), 240.0 + 240.0 * TALL_TOP_BOTTOM),
              ScreenLayout::LargeTop => (top_width + LARGE_TOP_BOTTOM.0 as f32, 240.0),
          }
-@@ -171,6 +223,9 @@ impl ScreenLayout {
+     }
+@@ -171,13 +239,29 @@ impl ScreenLayout {
  /// a wider one shows a game that a widescreen code makes draw a wider scene into the same 400x240
  pub const TOP_WIDTH: f32 = 400.0;
  
 +/// how big the bottom screen shows over the top one's corner, of the console's size
 +const INSET_SCALE: f32 = 0.34;
 +
++/// how big the bottom screen shows under TallTop's top one, of the console's size
++const TALL_TOP_BOTTOM: f32 = 0.62;
++
  /// the bottom screen's size next to the big top one, half the console's
  const LARGE_TOP_BOTTOM: (u32, u32) = (160, 120);
  
-@@ -223,6 +278,21 @@ pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout,
+ /// figures out where the screens go in a window, keeping the 3DS's aspect ratio (or the top screen top_w wide),
+ /// rotating and centering them, scaled by a whole number when integer asks and the window has room
+ /// a screen that doesn't show has no place
++/// they keep to the part of the window set_area says
+ pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout, orientation: ScreenOrientation, top_w: f32, integer: bool) -> (Option<Viewport>, Option<Viewport>) {
++    let [x, y, width, height] = area();
++    let (x, y) = ((window_width as f32 * x).floor(), (window_height as f32 * y).floor());
++    let (width, height) = ((window_width as f32 * width) as u32, (window_height as f32 * height) as u32);
++    let (top, bottom) = layout_in(width.max(1), height.max(1), arrangement, orientation, top_w, integer);
++    let moved = |viewport: Viewport| Viewport { x: viewport.x + x, y: viewport.y + y, ..viewport };
++    (top.map(moved), bottom.map(moved))
++}
++
++fn layout_in(window_width: u32, window_height: u32, arrangement: ScreenLayout, orientation: ScreenOrientation, top_w: f32, integer: bool) -> (Option<Viewport>, Option<Viewport>) {
+     let (layout_width, layout_height) = arrangement.size_f(top_w);
+     let (total_width, total_height) = if matches!(orientation, ScreenOrientation::East | ScreenOrientation::West) {
+         (layout_height, layout_width)
+@@ -204,6 +288,12 @@ pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout,
+             width: 320.0 * scale,
+             height: 240.0 * scale,
+         }),
++        ScreenLayout::TallTop => Some(Viewport {
++            x: (layout_width - 320.0 * TALL_TOP_BOTTOM) / 2.0 * scale,
++            y: 240.0 * scale,
++            width: 320.0 * TALL_TOP_BOTTOM * scale,
++            height: 240.0 * TALL_TOP_BOTTOM * scale,
++        }),
+         ScreenLayout::SideBySide => Some(Viewport {
+             x: top_w * scale,
+             y: 0.0,
+@@ -223,6 +313,21 @@ pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout,
              })
          }
          ScreenLayout::TopOnly => None,
@@ -865,7 +999,7 @@ index b60cb43..eee978d 100644
          ScreenLayout::BottomOnly => Some(Viewport {
              x: 0.0,
              y: 0.0,
-@@ -382,6 +452,16 @@ mod tests {
+@@ -382,6 +487,16 @@ mod tests {
          (viewport.x, viewport.y, viewport.width, viewport.height)
      }
  
@@ -883,10 +1017,89 @@ index b60cb43..eee978d 100644
      fn layout_keeps_the_aspect_ratio_and_centers() {
          // a window exactly 400x480 needs no scaling or offset
 diff --git a/crates/zakuro-gpu/src/backend/vulkan.rs b/crates/zakuro-gpu/src/backend/vulkan.rs
-index 2fac461..689857c 100644
+index 2fac461..ad99656 100644
 --- a/crates/zakuro-gpu/src/backend/vulkan.rs
 +++ b/crates/zakuro-gpu/src/backend/vulkan.rs
-@@ -754,17 +754,37 @@ impl VulkanPresenter {
+@@ -130,9 +130,41 @@ pub struct VulkanPresenter {
+     stereo: Stereo,
+     /// set when the swapchain no longer matches the window
+     stale: bool,
++    /// the window's surface is gone (Android takes it when the app's left), nothing's shown till resume gives one back
++    lost: bool,
+ }
+ 
+ impl VulkanPresenter {
++    /// lets go of the window's surface and what's made from it, keeping the device and what the renderer has on it
++    pub fn suspend(&mut self) {
++        if self.lost {
++            return;
++        }
++        unsafe {
++            let _ = self.device.device_wait_idle();
++            self.destroy_swapchain_resources();
++            if self.swapchain != vk::SwapchainKHR::null() {
++                self.swapchain_device.destroy_swapchain(self.swapchain, None);
++                self.swapchain = vk::SwapchainKHR::null();
++            }
++            self.surface_instance.destroy_surface(self.surface, None);
++        }
++        self.surface = vk::SurfaceKHR::null();
++        self.lost = true;
++    }
++
++    /// shows in window again, whose surface is a new one
++    pub fn resume(&mut self, window: &(impl HasDisplayHandle + HasWindowHandle), size: (u32, u32)) -> Result<(), PresentError> {
++        self.suspend();
++        let display = window.display_handle().map_err(|e| fail(format!("no display handle: {e}")))?;
++        let handle = window.window_handle().map_err(|e| fail(format!("no window handle: {e}")))?;
++        self.surface = unsafe { ash_window::create_surface(&self._entry, &self.instance, display.as_raw(), handle.as_raw(), None) }
++            .map_err(vk_fail("creating the surface"))?;
++        self.lost = false;
++        self.window = size;
++        self.build_swapchain()
++    }
++
+     pub fn new(
+         window: &(impl HasDisplayHandle + HasWindowHandle),
+         size: (u32, u32),
+@@ -408,6 +440,7 @@ impl VulkanPresenter {
+             integer: false,
+             stereo: Stereo::default(),
+             stale: false,
++            lost: false,
+         };
+ 
+         presenter.build_swapchain()?;
+@@ -477,6 +510,17 @@ impl VulkanPresenter {
+             log::info!("presenting in {} mode, of {}", name(present_mode), all.join(", "));
+         }
+ 
++        // Android reports the turn from the way the display is built, which the program would have to draw turned for:
++        // the system does it when asked for none. And some only take the window's own way of mixing
++        let transform = if capabilities.supported_transforms.contains(vk::SurfaceTransformFlagsKHR::IDENTITY) && cfg!(target_os = "android") {
++            vk::SurfaceTransformFlagsKHR::IDENTITY
++        } else {
++            capabilities.current_transform
++        };
++        let alpha = [vk::CompositeAlphaFlagsKHR::OPAQUE, vk::CompositeAlphaFlagsKHR::INHERIT]
++            .into_iter()
++            .find(|&alpha| capabilities.supported_composite_alpha.contains(alpha))
++            .unwrap_or(vk::CompositeAlphaFlagsKHR::OPAQUE);
+         let old = self.swapchain;
+         let info = vk::SwapchainCreateInfoKHR::default()
+             .surface(self.surface)
+@@ -487,8 +531,8 @@ impl VulkanPresenter {
+             .image_array_layers(1)
+             .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
+-            .pre_transform(capabilities.current_transform)
+-            .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
++            .pre_transform(transform)
++            .composite_alpha(alpha)
+             .present_mode(present_mode)
+             .clipped(true)
+             .old_swapchain(old);
+@@ -754,17 +798,37 @@ impl VulkanPresenter {
                  vk::SubpassContents::INLINE,
              );
              // each screen's set and place in its image
@@ -932,7 +1145,7 @@ index 2fac461..689857c 100644
                  let index = match shown {
                      Shown::Top | Shown::Both => 0,
                      Shown::Bottom => 1,
-@@ -772,7 +792,8 @@ impl VulkanPresenter {
+@@ -772,7 +836,8 @@ impl VulkanPresenter {
                  };
                  let Some((descriptor, area)) = crop(index) else { continue };
                  let mut constants: Vec<u8> = area.iter().flat_map(|c| c.to_le_bytes()).collect();
@@ -942,8 +1155,62 @@ index 2fac461..689857c 100644
                  let (pipeline, layout, set) = if shown == Shown::Both {
                      // then how the eyes show, and the right eye's place
                      let Some((_, right)) = crop(2) else { continue };
+@@ -813,6 +878,10 @@ impl Presenter for VulkanPresenter {
+         right: ScreenImage<'_>,
+         overlay: &Overlay,
+     ) -> Result<(), PresentError> {
++        if self.lost {
++            self.defer(overlay);
++            return Ok(());
++        }
+         if self.stale {
+             // the swapchain no longer matches the window
+             // rebuilding it is what lets a minimized window come back, while minimized the surface has no size,
+@@ -925,6 +994,8 @@ impl Presenter for VulkanPresenter {
+ 
+         match result {
+             Ok(false) if !suboptimal => Ok(()),
++            // Android calls every present suboptimal while the display's turned from the way it's built
++            Ok(_) if cfg!(target_os = "android") => Ok(()),
+             Ok(_) => {
+                 self.stale = true;
+                 Ok(())
+@@ -1003,7 +1074,9 @@ impl Drop for VulkanPresenter {
+             if self.shared.is_none() {
+                 self.device.destroy_device(None);
+             }
+-            self.surface_instance.destroy_surface(self.surface, None);
++            if !self.lost {
++                self.surface_instance.destroy_surface(self.surface, None);
++            }
+             if self.shared.is_none() {
+                 self.instance.destroy_instance(None);
+             }
+@@ -1076,6 +1149,8 @@ fn choose_format(
+             f.format == vk::Format::B8G8R8A8_UNORM
+                 && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR
+         })
++        // Android's surfaces have them the other way round
++        .or_else(|| formats.iter().copied().find(|f| f.format == vk::Format::R8G8B8A8_UNORM && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR))
+         .or_else(|| formats.first().copied())
+         .ok_or_else(|| fail("the surface reports no formats"))
+ }
+diff --git a/crates/zakuro-gpu/src/device.rs b/crates/zakuro-gpu/src/device.rs
+index 89c9de3..bde59a5 100644
+--- a/crates/zakuro-gpu/src/device.rs
++++ b/crates/zakuro-gpu/src/device.rs
+@@ -18,6 +18,9 @@ pub struct SharedDevice {
+     pub(crate) statistics: bool,
+     /// the blend state draws set as they go
+     pub(crate) dynamic: crate::raster::hardware::Dynamic,
++    /// has it push descriptors, and can it be asked for a pipeline only when its cache has it
++    pub(crate) pushes: bool,
++    pub(crate) cache_control: bool,
+ }
+ 
+ impl SharedDevice {
 diff --git a/crates/zakuro-gpu/src/lib.rs b/crates/zakuro-gpu/src/lib.rs
-index 2b4a1e9..5fbd9d0 100644
+index 2b4a1e9..1413efa 100644
 --- a/crates/zakuro-gpu/src/lib.rs
 +++ b/crates/zakuro-gpu/src/lib.rs
 @@ -20,11 +20,12 @@ pub mod shader;
@@ -956,11 +1223,15 @@ index 2b4a1e9..5fbd9d0 100644
  pub use interpolation::Matches;
  use registers::*;
 -pub use backend::{layout, place, GpuScreen, Overlay, OverlayMesh, OverlayTexture, OverlayVertex, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
-+pub use backend::{backdrop, bottom_piece, layout, place, set_backdrop, set_bottom_piece, BottomPiece, GpuScreen, Overlay, OverlayMesh, OverlayTexture, OverlayVertex, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
++pub use backend::{area, backdrop, bottom_piece, layout, place, set_area, set_backdrop, set_bottom_piece, BottomPiece, GpuScreen, Overlay, OverlayMesh, OverlayTexture, OverlayVertex, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
  pub use renderer::{DrawCall, Renderer, RendererKind, SoftwareRenderer};
  #[cfg(feature = "vulkan")]
  pub use device::SharedDevice;
-@@ -670,7 +671,7 @@ impl Gpu {
+@@ -667,10 +668,11 @@ impl Gpu {
+         device: Option<std::sync::Arc<SharedDevice>>,
+         title: Option<u64>,
+     ) -> Result<String, String> {
++        raster::hardware::scratch_buffers(title);
          let kept = title.and_then(raster::hardware::pipeline_cache);
          let mut hardware = match device {
              Some(device) => raster::hardware::Hardware::with_device(device, true, kept)?,
@@ -969,7 +1240,7 @@ index 2b4a1e9..5fbd9d0 100644
          };
          let scale = hardware.set_scale(scale);
          let shaded = if hardware.shades() { "" } else { ", vertices shaded on the CPU," };
-@@ -1087,6 +1088,36 @@ impl Gpu {
+@@ -1087,6 +1089,36 @@ impl Gpu {
      /// kept out of write_internal, where every write paid for the stack a draw needs
      #[inline(never)]
      fn draw<M: GpuMemory>(&mut self, memory: &mut M, renderer: &mut dyn Renderer, indexed: bool) {
@@ -1087,7 +1358,7 @@ index d454dc0..2158dc9 100644
      /// and a link back up doesn't get gone round
      #[test]
 diff --git a/crates/zakuro-gpu/src/raster/hardware.rs b/crates/zakuro-gpu/src/raster/hardware.rs
-index 617c3c5..d5e3dda 100644
+index 617c3c5..44256c1 100644
 --- a/crates/zakuro-gpu/src/raster/hardware.rs
 +++ b/crates/zakuro-gpu/src/raster/hardware.rs
 @@ -37,6 +37,9 @@ use hasher::{QuickMap, QuickSet};
@@ -1100,7 +1371,360 @@ index 617c3c5..d5e3dda 100644
  const SHADE_SPIRV: &[u8] = include_bytes!("../../shaders/shade.vert.spv");
  const VERTEX_SPIRV: &[u8] = include_bytes!("../../shaders/raster.vert.spv");
  const FRAGMENT_SPIRV: &[u8] = include_bytes!("../../shaders/raster.frag.spv");
-@@ -4400,6 +4403,12 @@ impl Hardware {
+@@ -392,6 +395,8 @@ struct Buffer {
+     mapped: *mut u8,
+     /// the host's view needs invalidating b4 it reads what the GPU wrote
+     incoherent: bool,
++    /// the CPU reads it at full speed, when not it gets copied out first (Android's emulator has none that does)
++    cached: bool,
+ }
+ 
+ struct Image {
+@@ -1483,13 +1488,197 @@ fn compile_pipeline(
+         .map_err(|(_, error)| format!("could not create a pipeline, {error}"))
+ }
+ 
++/// where shaders find what they read: pushed into the command buffer, or on a GPU that can't (some phones' and Android's
++/// emulator), in sets made for the batch, each a whole one, w/ what wasn't written again since the last
++enum Descriptors {
++    Pushed(ash::khr::push_descriptor::Device),
++    Sets(Sets),
++}
++
++#[derive(Default)]
++struct Sets {
++    /// the set layout a pipeline layout was made w/
++    layouts: HashMap<vk::PipelineLayout, vk::DescriptorSetLayout>,
++    /// what draws wrote so far in this batch, by binding
++    kept: [Option<Written>; BINDINGS],
++    /// the pools each command buffer's sets came from, and the ones no batch uses
++    used: HashMap<vk::CommandBuffer, Vec<vk::DescriptorPool>>,
++    spare: Vec<vk::DescriptorPool>,
++}
++
++#[derive(Clone, Copy)]
++struct Written {
++    kind: vk::DescriptorType,
++    image: vk::DescriptorImageInfo,
++    buffer: vk::DescriptorBufferInfo,
++}
++
++/// the sets a pool holds
++const POOL_SETS: u32 = 512;
++
++impl Descriptors {
++    fn new(instance: &ash::Instance, device: &ash::Device, pushes: bool) -> Descriptors {
++        if pushes {
++            Descriptors::Pushed(ash::khr::push_descriptor::Device::new(instance, device))
++        } else {
++            log::info!("the GPU has no push descriptors, sets are made for each draw");
++            Descriptors::Sets(Sets::default())
++        }
++    }
++
++    fn layout_flags(&self) -> vk::DescriptorSetLayoutCreateFlags {
++        match self {
++            Descriptors::Pushed(_) => vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR,
++            Descriptors::Sets(_) => vk::DescriptorSetLayoutCreateFlags::empty(),
++        }
++    }
++
++    /// a pipeline layout made w/ a set layout
++    fn made(&mut self, layout: vk::PipelineLayout, set_layout: vk::DescriptorSetLayout) {
++        if let Descriptors::Sets(sets) = self {
++            sets.layouts.insert(layout, set_layout);
++        }
++    }
++
++    /// a new batch, where nothing's written yet
++    fn begin(&mut self) {
++        if let Descriptors::Sets(sets) = self {
++            sets.kept = [None; BINDINGS];
++        }
++    }
++
++    /// the GPU's done w/ what commands recorded
++    fn done(&mut self, device: &ash::Device, commands: vk::CommandBuffer) {
++        let Descriptors::Sets(sets) = self else { return };
++        for pool in sets.used.remove(&commands).unwrap_or_default() {
++            // safe bc no batch uses its sets anymore
++            let _ = unsafe { device.reset_descriptor_pool(pool, vk::DescriptorPoolResetFlags::empty()) };
++            sets.spare.push(pool);
++        }
++    }
++
++    /// what the next draws or dispatches read, the bindings not written staying as they were for draws
++    /// commands has to be recording, and what's written live till its batch is done, like for the push descriptors
++    unsafe fn write(&mut self, device: &ash::Device, commands: vk::CommandBuffer, point: vk::PipelineBindPoint, layout: vk::PipelineLayout, writes: &[vk::WriteDescriptorSet]) {
++        let sets = match self {
++            Descriptors::Pushed(push) => return unsafe { push.cmd_push_descriptor_set(commands, point, layout, 0, writes) },
++            Descriptors::Sets(sets) => sets,
++        };
++        let mut kept = if point == vk::PipelineBindPoint::GRAPHICS { sets.kept } else { [None; BINDINGS] };
++        for write in writes {
++            let mut written = Written { kind: write.descriptor_type, image: Default::default(), buffer: Default::default() };
++            // safe bc every write here has the one info its type takes
++            unsafe {
++                if let Some(image) = write.p_image_info.as_ref() {
++                    written.image = *image;
++                }
++                if let Some(buffer) = write.p_buffer_info.as_ref() {
++                    written.buffer = *buffer;
++                }
++            }
++            kept[write.dst_binding as usize] = Some(written);
++        }
++        if point == vk::PipelineBindPoint::GRAPHICS {
++            sets.kept = kept;
++        }
++        // safe bc the set's new, and nothing reads it b4 it's written
++        unsafe {
++            let Some(set) = sets.allocate(device, commands, layout) else { return };
++            let whole: Vec<_> = kept
++                .iter()
++                .enumerate()
++                .filter_map(|(binding, written)| {
++                    let written = written.as_ref()?;
++                    let write = vk::WriteDescriptorSet::default().dst_set(set).dst_binding(binding as u32).descriptor_type(written.kind);
++                    Some(match written.kind {
++                        vk::DescriptorType::COMBINED_IMAGE_SAMPLER | vk::DescriptorType::STORAGE_IMAGE => write.image_info(std::slice::from_ref(&written.image)),
++                        _ => write.buffer_info(std::slice::from_ref(&written.buffer)),
++                    })
++                })
++                .collect();
++            device.update_descriptor_sets(&whole, &[]);
++            device.cmd_bind_descriptor_sets(commands, point, layout, 0, &[set], &[]);
++        }
++    }
++
++    unsafe fn destroy(&mut self, device: &ash::Device) {
++        if let Descriptors::Sets(sets) = self {
++            for pool in sets.spare.drain(..).chain(sets.used.drain().flat_map(|(_, pools)| pools)) {
++                unsafe { device.destroy_descriptor_pool(pool, None) };
++            }
++        }
++    }
++}
++
++impl Sets {
++    /// a set from the batch's last pool, or from another once that's full
++    unsafe fn allocate(&mut self, device: &ash::Device, commands: vk::CommandBuffer, layout: vk::PipelineLayout) -> Option<vk::DescriptorSet> {
++        let layouts = [*self.layouts.get(&layout)?];
++        let pools = self.used.entry(commands).or_default();
++        for fresh in [false, true] {
++            if fresh || pools.is_empty() {
++                let pool = match self.spare.pop() {
++                    Some(pool) => pool,
++                    None => {
++                        let sizes = [
++                            (vk::DescriptorType::COMBINED_IMAGE_SAMPLER, 3),
++                            (vk::DescriptorType::UNIFORM_BUFFER, 1),
++                            (vk::DescriptorType::STORAGE_BUFFER, 4),
++                            (vk::DescriptorType::STORAGE_IMAGE, 2),
++                        ]
++                        .map(|(kind, each)| vk::DescriptorPoolSize::default().ty(kind).descriptor_count(each * POOL_SETS));
++                        let info = vk::DescriptorPoolCreateInfo::default().max_sets(POOL_SETS).pool_sizes(&sizes);
++                        unsafe { device.create_descriptor_pool(&info, None) }.inspect_err(|error| log::error!("no descriptor pool, {error}")).ok()?
++                    }
++                };
++                pools.push(pool);
++            }
++            let info = vk::DescriptorSetAllocateInfo::default().descriptor_pool(*pools.last()?).set_layouts(&layouts);
++            if let Ok(made) = unsafe { device.allocate_descriptor_sets(&info) } {
++                return made.first().copied();
++            }
++        }
++        None
++    }
++}
++
++/// set for a title that gives each of its screens a buffer over part of the other's and clears either whole, w/ a draw,
++/// b4 drawing into it again (Sticker Star): neither has to come down to memory for the other then,
++/// which waits for the GPU four times a frame and is most of one on a phone
++static SCRATCH_BUFFERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// the titles known to, each had its pictures compared w/ and w/o it
++const SCRATCH_TITLES: [u64; 1] = [0x0004_0000_000A_5F00];
++
++/// ZAKURO_APART=0 brings the buffers down anyway, to tell the two apart
++pub(crate) fn scratch_buffers(title: Option<u64>) {
++    let on = title.is_some_and(|title| SCRATCH_TITLES.contains(&title)) && std::env::var("ZAKURO_APART").map_or(true, |v| v != "0");
++    SCRATCH_BUFFERS.store(on, std::sync::atomic::Ordering::Relaxed);
++}
++
++/// the start and end of VRAM as surfaces' addresses go
++const VRAM: std::ops::Range<u32> = 0x1F00_0000..0x1F60_0000;
++
++/// are two surfaces over the same memory such buffers, what one holds being nothing to the other
++fn apart(a: &Surface, b: &Surface) -> bool {
++    let depth = |s: &Surface| matches!(s.kind, Kind::Depth(_));
++    SCRATCH_BUFFERS.load(std::sync::atomic::Ordering::Relaxed)
++        && a.tiled
++        && b.tiled
++        && VRAM.contains(&a.addr)
++        && VRAM.contains(&b.addr)
++        && depth(a) == depth(b)
++        && a.addr != b.addr
++        && (a.width, a.height) != (b.width, b.height)
++}
++
+ pub struct Hardware {
+     /// the device (maybe the presenter's too), kept till this lets go
+     _shared: Arc<SharedDevice>,
+     /// does the presenter share the device and show screens straight from the images the GPU turns them upright into
+     direct: bool,
+     device: ash::Device,
+-    push: ash::khr::push_descriptor::Device,
++    push: Descriptors,
+     queue: vk::Queue,
+     memory_types: vk::PhysicalDeviceMemoryProperties,
+     uniform_alignment: u64,
+@@ -1653,7 +1842,7 @@ impl Hardware {
+         // safe bc the physical device came from this instance
+         let properties = unsafe { instance.get_physical_device_properties(physical) };
+         let name = properties.device_name_as_c_str().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+-        let push = ash::khr::push_descriptor::Device::new(&instance, &device);
++        let mut push = Descriptors::new(&instance, &device, shared.pushes);
+ 
+         // safe bc everything below is made from the device just created, w/ create infos that live as long as each call
+         unsafe {
+@@ -1699,7 +1888,7 @@ impl Hardware {
+             let set_layout = device
+                 .create_descriptor_set_layout(
+                     &vk::DescriptorSetLayoutCreateInfo::default()
+-                        .flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR)
++                        .flags(push.layout_flags())
+                         .bindings(&bindings),
+                     None,
+                 )
+@@ -1708,6 +1897,7 @@ impl Hardware {
+             let layout = device
+                 .create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&set_layouts), None)
+                 .map_err(vk_error("create a pipeline layout"))?;
++            push.made(layout, set_layout);
+             let module = |spirv: &[u8]| -> Result<vk::ShaderModule, String> {
+                 let words = ash::util::read_spv(&mut Cursor::new(spirv)).map_err(|e| e.to_string())?;
+                 device
+@@ -1725,6 +1915,7 @@ impl Hardware {
+                 size: 0,
+                 mapped: std::ptr::null_mut(),
+                 incoherent: false,
++                cached: true,
+             };
+             let depth_format = depth_format(&instance, physical).ok_or("the GPU can't draw into a depth and stencil format")?;
+             if depth_format == FLOAT_DEPTH_FORMAT {
+@@ -1965,7 +2156,8 @@ impl Hardware {
+                 }
+             };
+             let incoherent = !flags.contains(vk::MemoryPropertyFlags::HOST_COHERENT);
+-            Ok(Buffer { buffer, memory, size, mapped, incoherent })
++            let cached = flags.contains(vk::MemoryPropertyFlags::HOST_CACHED);
++            Ok(Buffer { buffer, memory, size, mapped, incoherent, cached })
+         }
+     }
+ 
+@@ -2092,6 +2284,7 @@ impl Hardware {
+             self.recording = true;
+             self.set = Set::default();
+             self.pushed = [None; BINDINGS];
++            self.push.begin();
+             self.start_timing()?;
+             // the batch b4 may still be running
+             self.unfenced = true;
+@@ -2494,7 +2687,7 @@ impl Hardware {
+         let row = self.surfaces[index].row_bytes();
+         let (from, to) = rows.map_or((addr, size), |(start, end)| (addr + start * row, (end - start) * row));
+         let others: Vec<usize> = (0..self.surfaces.len())
+-            .filter(|&i| i != index && self.surfaces[i].dirty_overlaps(from, to))
++            .filter(|&i| i != index && self.surfaces[i].dirty_overlaps(from, to) && !apart(&self.surfaces[i], &self.surfaces[index]))
+             .collect();
+         if !others.is_empty() {
+             self.write_back(memory, others)?;
+@@ -2534,6 +2727,44 @@ impl Hardware {
+         Ok(index)
+     }
+ 
++    /// a transfer's about to write all of a surface: what it held b4 doesn't matter, and neither does what others drew under it,
++    /// which w/o this comes down to memory first (Sticker Star keeps its screens and what it makes them from over each other)
++    /// only for the titles tried w/ it, and not the first time, when there's no surface yet
++    fn written_over<M: GpuMemory>(
++        &mut self,
++        memory: &mut M,
++        source: usize,
++        (addr, (width, height), kind, tiled): (u32, (u32, u32), Kind, bool),
++    ) -> Result<(), String> {
++        let found = self.surfaces.iter().position(|s| s.addr == addr && s.width == width && s.height == height && s.kind == kind && s.tiled == tiled);
++        let Some(index) = found.filter(|_| SCRATCH_BUFFERS.load(std::sync::atomic::Ordering::Relaxed)) else { return Ok(()) };
++        let size = self.surfaces[index].size();
++        if index == source || self.surfaces[index].checked || self.surfaces[source].overlaps(addr, size) {
++            return Ok(());
++        }
++        let others: Vec<usize> = (0..self.surfaces.len()).filter(|&i| i != index && self.surfaces[i].dirty_overlaps(addr, size)).collect();
++        let apart: Vec<usize> = others.into_iter().filter(|&i| !self.surfaces[i].supersede(addr, size)).collect();
++        if !apart.is_empty() {
++            self.write_back(memory, apart)?;
++            self.begin()?;
++        }
++        // the shadow is what memory holds now, what differs from it when this is written back was written since
++        if self.surfaces[index].stale.is_some() || !self.surfaces[index].watch.is_some_and(|watch| memory.unchanged(addr, size, watch)) {
++            let mut bytes = std::mem::take(&mut self.scratch);
++            bytes.resize(size as usize, 0);
++            memory.read(addr, &mut bytes);
++            self.surfaces[index].keep(&bytes);
++            self.scratch = bytes;
++            self.surfaces[index].watch = memory.watch(addr, size);
++        }
++        let surface = &mut self.surfaces[index];
++        surface.stale = None;
++        surface.cleared = None;
++        surface.dirty = None;
++        surface.checked = true;
++        Ok(())
++    }
++
+     /// the GPU drew rows of a surface that other surfaces over the same memory hold older,
+     /// the next use of one looks at memory again after what this one drew gets written back
+     /// the other buffer of the same draw is left alone, titles pack color and depth next to each other
+@@ -2544,7 +2775,7 @@ impl Hardware {
+         let (start, end) = (start / 8 * 8, end.div_ceil(8).saturating_mul(8).min(s.height));
+         let (addr, len) = (s.addr + start * row, end.saturating_sub(start) * row);
+         for i in 0..self.surfaces.len() {
+-            if i != index && Some(i) != pair && self.surfaces[i].overlaps(addr, len) {
++            if i != index && Some(i) != pair && self.surfaces[i].overlaps(addr, len) && !apart(&self.surfaces[i], &self.surfaces[index]) {
+                 self.surfaces[i].checked = false;
+             }
+         }
+@@ -3055,6 +3286,10 @@ impl Hardware {
+     fn cached(&mut self, key: PipelineKey) -> Option<vk::Pipeline> {
+         let modules = [self.vertex_module(key.vertex), fragment_module(self.fragment_modules(), &key)];
+         let started = std::time::Instant::now();
++        if !self._shared.cache_control {
++            // it can't tell whether it's there w/o making it
++            return None;
++        }
+         let flags = vk::PipelineCreateFlags::FAIL_ON_PIPELINE_COMPILE_REQUIRED;
+         let pipeline = compile_pipeline(&self.device, self.pipeline_cache, self.layout, modules, &key, flags, self.dynamic, self.depth_format).ok()?;
+         log::debug!(
+@@ -4181,7 +4416,7 @@ impl Hardware {
+                 }
+             }
+             if !writes.is_empty() {
+-                self.push.cmd_push_descriptor_set(commands, vk::PipelineBindPoint::GRAPHICS, self.layout, 0, writes);
++                self.push.write(&self.device, commands, vk::PipelineBindPoint::GRAPHICS, self.layout, writes);
+             }
+             self.draws += 1;
+             match vertex_infos {
+@@ -4344,6 +4579,9 @@ impl Hardware {
+         let (source, target) = loop {
+             // the rows it reads, what's drawn over the rest stays on the GPU
+             let source = self.surface_rows(memory, addr, input_size, input_kind, tiled, Some((row, row + rows)))?;
++            if t.copy == output_size {
++                self.written_over(memory, source, (t.output, output_size, output_kind, t.output_tiled))?;
++            }
+             let target = self.surface(memory, t.output, output_size, output_kind, t.output_tiled)?;
+             if self.surfaces[source].checked && self.surfaces[target].checked {
+                 break (source, target);
+@@ -4400,6 +4638,12 @@ impl Hardware {
              self.upright_image(target, true)?;
          }
          self.submit()?;
@@ -1113,6 +1737,270 @@ index 617c3c5..d5e3dda 100644
          Ok(true)
      }
  
+@@ -4542,7 +4786,7 @@ impl Hardware {
+         // safe bc we're recording, outside rendering, on images in the general layout made for storage
+         unsafe {
+             self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
+-            self.push.cmd_push_descriptor_set(self.commands, vk::PipelineBindPoint::COMPUTE, layout, 0, &writes);
++            self.push.write(&self.device, self.commands, vk::PipelineBindPoint::COMPUTE, layout, &writes);
+             self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &bytes);
+             self.unfenced = true;
+             self.device.cmd_dispatch(self.commands, size.0.div_ceil(8), size.1.div_ceil(8), 1);
+@@ -4790,7 +5034,7 @@ impl Hardware {
+             self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, samples, &regions);
+             self.barrier();
+             self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
+-            self.push.cmd_push_descriptor_set(self.commands, vk::PipelineBindPoint::COMPUTE, layout, 0, &writes);
++            self.push.write(&self.device, self.commands, vk::PipelineBindPoint::COMPUTE, layout, &writes);
+             self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
+             self.unfenced = true;
+             self.device.cmd_dispatch(self.commands, texture_width.div_ceil(8), texture_height.div_ceil(8), 1);
+@@ -4878,7 +5122,7 @@ impl Hardware {
+         // the host only reads it once this batch is done
+         unsafe {
+             self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
+-            self.push.cmd_push_descriptor_set(self.commands, vk::PipelineBindPoint::COMPUTE, layout, 0, &writes);
++            self.push.write(&self.device, self.commands, vk::PipelineBindPoint::COMPUTE, layout, &writes);
+             self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
+             self.unfenced = true;
+             self.device.cmd_dispatch(self.commands, width.div_ceil(8), height.div_ceil(8), 1);
+@@ -4939,7 +5183,7 @@ impl Hardware {
+         // the presenter only reads the target in a later submission, behind a barrier of its own
+         unsafe {
+             self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
+-            self.push.cmd_push_descriptor_set(self.commands, vk::PipelineBindPoint::COMPUTE, layout, 0, &writes);
++            self.push.write(&self.device, self.commands, vk::PipelineBindPoint::COMPUTE, layout, &writes);
+             self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
+             self.unfenced = true;
+             self.device.cmd_dispatch(self.commands, width.div_ceil(8), height.div_ceil(8), 1);
+@@ -5177,7 +5421,7 @@ impl Hardware {
+     }
+ 
+     /// a compute pipeline running spirv, w/ a pushed descriptor per binding and push constants of push bytes
+-    fn compute(&self, spirv: &[u8], bindings: &[vk::DescriptorType], push: u32) -> Result<Compute, String> {
++    fn compute(&mut self, spirv: &[u8], bindings: &[vk::DescriptorType], push: u32) -> Result<Compute, String> {
+         // safe bc it's plain object creation on our device, w/ create infos that live as long as each call
+         unsafe {
+             let words = ash::util::read_spv(&mut Cursor::new(spirv)).map_err(|e| e.to_string())?;
+@@ -5200,7 +5444,7 @@ impl Hardware {
+                 .device
+                 .create_descriptor_set_layout(
+                     &vk::DescriptorSetLayoutCreateInfo::default()
+-                        .flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR)
++                        .flags(self.push.layout_flags())
+                         .bindings(&bindings),
+                     None,
+                 )
+@@ -5214,6 +5458,7 @@ impl Hardware {
+                     None,
+                 )
+                 .map_err(vk_error("create a pipeline layout"))?;
++            self.push.made(layout, set_layout);
+             let stage = vk::PipelineShaderStageCreateInfo::default()
+                 .stage(vk::ShaderStageFlags::COMPUTE)
+                 .module(shader)
+@@ -5416,6 +5661,7 @@ impl Hardware {
+                 .reset_command_buffer(frame.commands, vk::CommandBufferResetFlags::empty())
+                 .map_err(vk_error("reset a command buffer"))?;
+         }
++        self.push.done(&self.device, frame.commands);
+         let batch = frame.pending.take();
+         self.add_times(frame.commands)?;
+         self.free.push(frame);
+@@ -5439,6 +5685,7 @@ impl Hardware {
+ 
+     /// writes the given surfaces back to guest memory, from their captures when those still hold them,
+     /// otherwise running the batch and reading them back
++    #[track_caller]
+     fn write_back<M: GpuMemory>(&mut self, memory: &mut M, dirty: Vec<usize>) -> Result<(), String> {
+         self.mark(Work::Download, false);
+         let (captured, others): (Vec<usize>, Vec<usize>) =
+@@ -5460,13 +5707,20 @@ impl Hardware {
+             }
+             // safe bc the batch that filled the buffer is done, and nothing writes it again b4 this returns
+             let data = unsafe { std::slice::from_raw_parts(buffer.mapped, buffer.size as usize) };
+-            self.store(memory, i, data);
++            let copied = if buffer.cached { Vec::new() } else { data.to_vec() };
++            self.store(memory, i, if copied.is_empty() { data } else { &copied });
++            let s = &self.surfaces[i];
++            let asked = std::panic::Location::caller().line();
++            log::debug!(target: "zakuro_gpu::readbacks", "line {asked} took back 0x{:08X} {}x{} {:?}", s.addr, s.width, s.height, s.kind);
+         }
+         Ok(())
+     }
+ 
+     /// runs what the batch recorded, then reads the given surfaces back and writes them to guest memory
++    #[track_caller]
+     fn run<M: GpuMemory>(&mut self, memory: &mut M, dirty: Vec<usize>) -> Result<(), String> {
++        let started = std::time::Instant::now();
++        let asked = std::panic::Location::caller().line();
+         self.begin()?;
+         self.end_rendering();
+ 
+@@ -5539,16 +5793,19 @@ impl Hardware {
+ 
+         self.submit()?;
+         self.wait()?;
++        let waited = started.elapsed();
+         let Some(readback) = self.readback.as_ref() else { return Ok(()) };
+         if readback.incoherent {
+             let range = [vk::MappedMemoryRange::default().memory(readback.memory).offset(0).size(vk::WHOLE_SIZE)];
+             // safe bc the memory is mapped and the GPU is done w/ it
+             unsafe { self.device.invalidate_mapped_memory_ranges(&range) }.map_err(vk_error("invalidate memory"))?;
+         }
+-        let mapped = readback.mapped;
++        let (mapped, cached) = (readback.mapped, readback.cached);
+         for (&i, &offset) in dirty.iter().zip(&offsets) {
+             // safe bc the GPU finished writing the buffer, and the range was sized for this surface
+             let data = unsafe { std::slice::from_raw_parts(mapped.add(offset as usize), size_of(&self.surfaces[i]) as usize) };
++            let data = if cached { std::borrow::Cow::Borrowed(data) } else { std::borrow::Cow::Owned(data.to_vec()) };
++            let data = &data[..];
+             match factor(&self.surfaces[i]) {
+                 1 => self.store(memory, i, data),
+                 n => {
+@@ -5558,6 +5815,10 @@ impl Hardware {
+                 }
+             }
+         }
++        for &i in &dirty {
++            let s = &self.surfaces[i];
++            log::debug!(target: "zakuro_gpu::readbacks", "line {asked} read back 0x{:08X} {}x{} {:?} rows {:?}, {:?} waiting, {:?} in all", s.addr, s.width, s.height, s.kind, s.dirty, waited, started.elapsed());
++        }
+         Ok(())
+     }
+ 
+@@ -5743,6 +6004,7 @@ impl Drop for Hardware {
+                 self.device.destroy_shader_module(module, None);
+             }
+             self.device.destroy_pipeline_layout(self.layout, None);
++            self.push.destroy(&self.device);
+             self.device.destroy_descriptor_set_layout(self.set_layout, None);
+             self.device.destroy_fence(self.fence, None);
+             for frame in self.free.iter().chain(&self.in_flight) {
+@@ -5854,11 +6116,52 @@ fn renders_on(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
+             instance.enumerate_device_extension_properties(device).unwrap_or_default(),
+         )
+     };
+-    let push = extensions.iter().any(|e| e.extension_name_as_c_str() == Ok(ash::khr::push_descriptor::NAME));
+-    properties.api_version >= vk::API_VERSION_1_3
+-        && features.depth_clamp == vk::TRUE
+-        && depth_format(instance, device).is_some()
+-        && push
++    let has = |name: &std::ffi::CStr| extensions.iter().any(|e| e.extension_name_as_c_str() == Ok(name));
++    let missing: Vec<String> = [
++        (vulkan_version(&properties) >= vk::API_VERSION_1_1, "Vulkan 1.1".to_owned()),
++        (features.depth_clamp == vk::TRUE, "depth clamping".to_owned()),
++        (depth_format(instance, device).is_some(), "a depth and stencil format".to_owned()),
++    ]
++    .into_iter()
++    // what Vulkan 1.3 has in it, older ones have as extensions, phones' mostly
++    .chain(STAND_INS.iter().filter(|_| vulkan_version(&properties) < vk::API_VERSION_1_3).map(|name| (has(name), name.to_string_lossy().into_owned())))
++    .filter(|(there, _)| !there)
++    .map(|(_, what)| what)
++    .collect();
++    if !missing.is_empty() {
++        let name = properties.device_name_as_c_str().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
++        log::info!("{name} can't draw the 3D, it has no {}", missing.join(", "));
++    }
++    missing.is_empty()
++}
++
++/// the extensions that stand in for what's used of Vulkan 1.3 on an older one, and what they need in turn
++const STAND_INS: [&std::ffi::CStr; 5] = [
++    ash::khr::dynamic_rendering::NAME,
++    ash::khr::depth_stencil_resolve::NAME,
++    ash::khr::create_renderpass2::NAME,
++    ash::khr::synchronization2::NAME,
++    ash::ext::extended_dynamic_state::NAME,
++];
++
++/// the Vulkan a GPU does, ZAKURO_VULKAN_11 set has it be 1.1, to try what older phones' go thru
++fn vulkan_version(properties: &vk::PhysicalDeviceProperties) -> u32 {
++    if std::env::var_os("ZAKURO_VULKAN_11").is_some() { vk::API_VERSION_1_1 } else { properties.api_version }
++}
++
++/// a device's functions, each by its name or by the one it had as an extension
++fn functions(instance: &ash::Instance, device: vk::Device) -> ash::Device {
++    // safe bc the functions are asked for by the names they're loaded under, the extensions' have the same signatures
++    unsafe {
++        let get = |name: &std::ffi::CStr| {
++            let find = |name: &std::ffi::CStr| instance.get_device_proc_addr(device, name.as_ptr());
++            let found = find(name).or_else(|| {
++                ["KHR", "EXT"].iter().find_map(|suffix| find(&std::ffi::CString::new([name.to_bytes(), suffix.as_bytes()].concat()).ok()?))
++            });
++            found.map_or(std::ptr::null(), |function| function as *const std::ffi::c_void)
++        };
++        ash::Device::from_parts_1_3(device, ash::DeviceFnV1_0::load(get), ash::DeviceFnV1_1::load(get), ash::DeviceFnV1_2::load(get), ash::DeviceFnV1_3::load(get))
++    }
+ }
+ 
+ /// the format a GPU draws depth buffers into, DEPTH_FORMAT (the console's 24 bits) or where it can't, FLOAT_DEPTH_FORMAT
+@@ -5896,7 +6199,24 @@ pub(crate) fn render_device(
+ ) -> Result<SharedDevice, String> {
+     let priorities = [1.0];
+     let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
+-    let mut extensions = vec![ash::khr::push_descriptor::NAME.as_ptr()];
++    // safe bc the physical device came from this instance
++    let (properties, available) =
++        unsafe { (instance.get_physical_device_properties(physical), instance.enumerate_device_extension_properties(physical).unwrap_or_default()) };
++    let has = |name: &std::ffi::CStr| available.iter().any(|e| e.extension_name_as_c_str() == Ok(name));
++    let old = vulkan_version(&properties) < vk::API_VERSION_1_3;
++    // ZAKURO_NO_PUSH set goes w/o push descriptors, to try what the GPUs that lack them go thru
++    let pushes = has(ash::khr::push_descriptor::NAME) && std::env::var_os("ZAKURO_NO_PUSH").is_none();
++    let cache_control = !old || has(ash::ext::pipeline_creation_cache_control::NAME);
++    let mut extensions = Vec::new();
++    if pushes {
++        extensions.push(ash::khr::push_descriptor::NAME.as_ptr());
++    }
++    if old {
++        extensions.extend(STAND_INS.iter().map(|name| name.as_ptr()));
++        if cache_control {
++            extensions.push(ash::ext::pipeline_creation_cache_control::NAME.as_ptr());
++        }
++    }
+     extensions.extend_from_slice(extra);
+     extensions.extend(crate::instance::portability_subset(instance, physical).map(std::ffi::CStr::as_ptr));
+     // safe bc the physical device came from this instance
+@@ -5929,8 +6249,15 @@ pub(crate) fn render_device(
+     let mut info = vk::DeviceCreateInfo::default()
+         .queue_create_infos(&queues)
+         .enabled_extension_names(&extensions)
+-        .enabled_features(&features)
+-        .push_next(&mut features13);
++        .enabled_features(&features);
++    let mut rendering = vk::PhysicalDeviceDynamicRenderingFeatures::default().dynamic_rendering(true);
++    let mut synchronization = vk::PhysicalDeviceSynchronization2Features::default().synchronization2(true);
++    let mut state = vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT::default().extended_dynamic_state(true);
++    let mut control = vk::PhysicalDevicePipelineCreationCacheControlFeatures::default().pipeline_creation_cache_control(true);
++    info = if old { info.push_next(&mut rendering).push_next(&mut synchronization).push_next(&mut state) } else { info.push_next(&mut features13) };
++    if old && cache_control {
++        info = info.push_next(&mut control);
++    }
+     if dynamic.blend {
+         info = info.push_next(&mut blend_state);
+     }
+@@ -5939,10 +6266,11 @@ pub(crate) fn render_device(
+     }
+     // safe bc the caller checked the device has all of this
+     let device = unsafe { instance.create_device(physical, &info, None) }.map_err(vk_error("create a device"))?;
++    let device = if old { functions(instance, device.handle()) } else { device };
+     // safe bc it's a queue the device was made w/
+     let queue = unsafe { device.get_device_queue(family, 0) };
+     let (_entry, instance) = (entry.clone(), instance.clone());
+-    Ok(SharedDevice { _entry, instance, physical, family, device, queue, logic_ops, statistics, dynamic })
++    Ok(SharedDevice { _entry, instance, physical, family, device, queue, logic_ops, statistics, dynamic, pushes, cache_control })
+ }
+ 
+ /// which of the blend state the device lets draws set as they go, none w/ ZAKURO_STATIC_BLEND set, to compare the two
+@@ -6015,7 +6343,7 @@ fn pick(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32), String> {
+         }
+     }
+     best.map(|(_, device, family)| (device, family))
+-        .ok_or_else(|| "no GPU with Vulkan 1.3, push descriptors and a D24S8 depth format".to_owned())
++        .ok_or_else(|| "no GPU with what the 3D needs of Vulkan".to_owned())
+ }
+ 
+ #[cfg(test)]
 diff --git a/crates/zakuro-gpu/src/shader/batch.rs b/crates/zakuro-gpu/src/shader/batch.rs
 index 16ff335..be497dc 100644
 --- a/crates/zakuro-gpu/src/shader/batch.rs
@@ -1442,10 +2330,31 @@ index 0000000..e53d9b0
 +    }
 +}
 diff --git a/crates/zakuro/Cargo.toml b/crates/zakuro/Cargo.toml
-index d03c9ab..f7e663f 100644
+index d03c9ab..79ebadf 100644
 --- a/crates/zakuro/Cargo.toml
 +++ b/crates/zakuro/Cargo.toml
-@@ -44,6 +44,8 @@ nokhwa = { version = "0.10.11", default-features = false, features = ["input-v4l
+@@ -29,12 +29,19 @@ egui-winit = { version = "0.36", default-features = false, features = ["clipboar
+ ab_glyph = "0.2"
+ serde = { version = "1.0.229", features = ["derive"] }
+ toml = "1.1.6"
+-rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
+ image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
+ recomp3ds = { git = "https://github.com/fearkov/3dsrecomp" }
+ sha2 = "0.10"
+ gilrs = { version = "0.11.2", features = ["serde-serialize"] }
+ 
++# the system's file dialogs. Android has its own file picker, see android.rs
++[target.'cfg(not(target_os = "android"))'.dependencies]
++rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
++
++[target.'cfg(target_os = "android")'.dependencies]
++winit = { version = "0.30", features = ["android-native-activity"] }
++jni = "0.21"
++
+ [dev-dependencies]
+ zakuro-fs = { workspace = true, features = ["testing"] }
+ 
+@@ -44,6 +51,8 @@ nokhwa = { version = "0.10.11", default-features = false, features = ["input-v4l
  
  [target.'cfg(windows)'.dependencies]
  nokhwa = { version = "0.10.11", default-features = false, features = ["input-msmf"] }
@@ -1454,6 +2363,290 @@ index d03c9ab..f7e663f 100644
  
  [target.'cfg(target_os = "macos")'.dependencies]
  # the Switch's Pro Controller read from its own reports, opened shared w/ the system, which puts it in a mode gilrs reads wrong
+diff --git a/crates/zakuro/src/android.rs b/crates/zakuro/src/android.rs
+new file mode 100644
+index 0000000..8ae742a
+--- /dev/null
++++ b/crates/zakuro/src/android.rs
+@@ -0,0 +1,278 @@
++//! Zakuro on Android: where its files go, and what only the app's activity (PlayActivity.java) can do or tell, the
++//! system's file picker, fingers, controllers, the Back button and the vibration
++//!
++//! The saves, settings, mods and the log are in the app's own folder on the shared storage, which a computer sees over
++//! USB; recompiled code is in its private one, the only place Android runs a program's code from.
++
++use std::collections::VecDeque;
++use std::path::{Path, PathBuf};
++use std::sync::{Mutex, OnceLock, PoisonError};
++
++use gilrs::Button;
++use jni::objects::{JClass, JObject, JString, JValue};
++use jni::sys::{jboolean, jfloat, jint};
++use jni::{JNIEnv, JavaVM};
++use winit::event::TouchPhase;
++use winit::platform::android::activity::AndroidApp;
++
++use crate::pro_controller::Report;
++
++static APP: OnceLock<AndroidApp> = OnceLock::new();
++
++/// what a file's picked for
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum For {
++    /// a game, copied into the games folder
++    Game = 0,
++    /// a game's code recompiled on a computer, copied to where Zakuro loads it from
++    Code = 1,
++    /// a picture for the library or the cameras
++    Background = 2,
++    Camera = 3,
++}
++
++#[derive(Debug, Clone)]
++pub enum Event {
++    Touch(TouchPhase, u64, [f32; 2]),
++    Back,
++    /// a file being copied in, how much of it so far
++    Copying(f32),
++    Picked(For, PathBuf),
++    /// nothing came of it, w/ why unless the player changed their mind
++    NotPicked(Option<String>),
++}
++
++#[derive(Default)]
++struct State {
++    events: VecDeque<Event>,
++    pad: Report,
++    /// a controller was used since the last look
++    pad_used: bool,
++}
++
++static STATE: Mutex<State> = Mutex::new(State { events: VecDeque::new(), pad: Report { buttons: Vec::new(), left: [0.0; 2], right: [0.0; 2] }, pad_used: false });
++
++fn state() -> std::sync::MutexGuard<'static, State> {
++    STATE.lock().unwrap_or_else(PoisonError::into_inner)
++}
++
++/// the app's folder on the shared storage, or its private one on a device w/o any
++fn shared() -> PathBuf {
++    let app = APP.get().expect("the app started");
++    app.external_data_path().or_else(|| app.internal_data_path()).unwrap_or_else(|| PathBuf::from("/data/local/tmp"))
++}
++
++/// Zakuro's own folder: saves, backups, mods, settings and zakuro.log
++pub fn data_dir() -> PathBuf {
++    shared().join("zakuro")
++}
++
++pub fn games_dir() -> PathBuf {
++    shared().join("games")
++}
++
++/// keeps the app, and points what looks for the system's folders by their usual names on Linux at the app's
++pub fn start(app: AndroidApp) {
++    let private = app.internal_data_path().unwrap_or_else(|| PathBuf::from("/data/local/tmp"));
++    let _ = APP.set(app);
++    let shared = shared();
++    let _ = std::fs::create_dir_all(data_dir());
++    let _ = std::fs::create_dir_all(games_dir());
++    // safe bc nothing else runs yet
++    unsafe {
++        std::env::set_var("HOME", &private);
++        // the recompiled code, see recomp_abi::library_dir
++        std::env::set_var("XDG_DATA_HOME", &private);
++        std::env::set_var("XDG_CACHE_HOME", private.join("cache"));
++        std::env::set_var("XDG_CONFIG_HOME", &shared);
++        std::env::set_var("TMPDIR", private.join("cache"));
++        // zakuro-env.txt in its folder: the variables Zakuro reads on a computer, NAME=value a line, for testing
++        if let Ok(text) = std::fs::read_to_string(data_dir().join("zakuro-env.txt")) {
++            for (name, value) in text.lines().filter_map(|line| line.trim().split_once('=')).filter(|(name, _)| !name.is_empty() && !name.starts_with('#')) {
++                std::env::set_var(name, value);
++            }
++        }
++    }
++    let _ = std::fs::create_dir_all(private.join("cache"));
++    let _ = std::fs::create_dir_all(private.join("3dsrecomp"));
++}
++
++pub fn event_loop() -> Result<winit::event_loop::EventLoop<()>, winit::error::EventLoopError> {
++    use winit::platform::android::EventLoopBuilderExtAndroid;
++    winit::event_loop::EventLoop::builder().with_android_app(APP.get().expect("the app started").clone()).build()
++}
++
++/// calls one of the activity's methods
++fn activity(call: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<()>) {
++    let Some(app) = APP.get() else { return };
++    // safe bc both are the app's, which is there as long as the program
++    let done = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.and_then(|vm| {
++        let mut env = vm.attach_current_thread()?;
++        let object = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
++        let done = call(&mut env, &object);
++        if env.exception_check().unwrap_or(false) {
++            let _ = env.exception_describe();
++            let _ = env.exception_clear();
++        }
++        done
++    });
++    if let Err(error) = done {
++        log::warn!("the activity: {error}");
++    }
++}
++
++/// opens the system's file picker, the file picked is copied to a folder, under its own name or the one given
++pub fn pick(what: For, folder: &Path, name: &str) {
++    let (folder, name) = (folder.display().to_string(), name.to_owned());
++    activity(|env, object| {
++        let (folder, name) = (env.new_string(folder)?, env.new_string(name)?);
++        env.call_method(object, "pick", "(ILjava/lang/String;Ljava/lang/String;)V", &[JValue::Int(what as jint), (&folder).into(), (&name).into()]).map(|_| ())
++    });
++}
++
++pub fn buzz(ms: u32) {
++    activity(|env, object| env.call_method(object, "buzz", "(I)V", &[JValue::Int(ms as jint)]).map(|_| ()));
++}
++
++/// leaves the app like its Home button would, it stays as it is
++pub fn leave() {
++    activity(|env, object| env.call_method(object, "moveTaskToBack", "(Z)Z", &[JValue::Bool(1)]).map(|_| ()));
++}
++
++/// what happened since the last call, up to the lift of a finger that came down in it: each press lasts a frame at least
++pub fn events() -> Vec<Event> {
++    let mut state = state();
++    let mut taken = Vec::new();
++    let mut down = false;
++    while let Some(event) = state.events.front() {
++        match event {
++            Event::Touch(TouchPhase::Started, ..) => down = true,
++            Event::Touch(TouchPhase::Ended | TouchPhase::Cancelled, ..) if down => break,
++            _ => {}
++        }
++        taken.extend(state.events.pop_front());
++    }
++    taken
++}
++
++/// the controllers, as one
++pub fn pad() -> Report {
++    state().pad.clone()
++}
++
++pub fn take_pad_used() -> bool {
++    std::mem::take(&mut state().pad_used)
++}
++
++/// the games' own code for this kind of phone, the only kind that loads here
++pub fn is_our_code(path: &Path) -> bool {
++    let mut head = [0u8; 20];
++    let read = std::fs::File::open(path).and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head)).is_ok();
++    // ELF, and its machine: 183 is arm64, 62 is x86-64
++    let machine = if cfg!(target_arch = "aarch64") { 183 } else { 62 };
++    read && head.starts_with(b"\x7FELF") && u16::from_le_bytes([head[18], head[19]]) == machine
++}
++
++fn button(code: jint) -> Option<Button> {
++    Some(match code {
++        96 => Button::South,
++        97 => Button::East,
++        99 => Button::West,
++        100 => Button::North,
++        102 => Button::LeftTrigger,
++        103 => Button::RightTrigger,
++        104 => Button::LeftTrigger2,
++        105 => Button::RightTrigger2,
++        106 => Button::LeftThumb,
++        107 => Button::RightThumb,
++        108 => Button::Start,
++        109 => Button::Select,
++        110 => Button::Mode,
++        19 => Button::DPadUp,
++        20 => Button::DPadDown,
++        21 => Button::DPadLeft,
++        22 => Button::DPadRight,
++        _ => return None,
++    })
++}
++
++fn hold(pad: &mut Report, button: Button, down: bool) {
++    pad.buttons.retain(|held| *held != button);
++    if down {
++        pad.buttons.push(button);
++    }
++}
++
++#[unsafe(no_mangle)]
++extern "system" fn Java_io_github_stickerstarpc_PlayActivity_touch(_: JNIEnv, _: JClass, phase: jint, id: jint, x: jfloat, y: jfloat) {
++    let phase = match phase {
++        0 => TouchPhase::Started,
++        1 => TouchPhase::Moved,
++        2 => TouchPhase::Ended,
++        _ => TouchPhase::Cancelled,
++    };
++    let mut state = state();
++    // only where a finger is now matters, not each step on the way
++    if let (TouchPhase::Moved, Some(Event::Touch(TouchPhase::Moved, last, at))) = (phase, state.events.back_mut()) {
++        if *last == id as u64 {
++            *at = [x, y];
++            return;
++        }
++    }
++    state.events.push_back(Event::Touch(phase, id as u64, [x, y]));
++}
++
++#[unsafe(no_mangle)]
++extern "system" fn Java_io_github_stickerstarpc_PlayActivity_key(_: JNIEnv, _: JClass, code: jint, down: jboolean) -> jboolean {
++    let mut state = state();
++    if code == 4 {
++        if down != 0 {
++            state.events.push_back(Event::Back);
++        }
++        return 1;
++    }
++    let Some(button) = button(code) else { return 0 };
++    hold(&mut state.pad, button, down != 0);
++    state.pad_used = true;
++    1
++}
++
++/// a controller's sticks, its d-pad and triggers when they're axes, up positive
++#[unsafe(no_mangle)]
++#[allow(clippy::too_many_arguments)]
++extern "system" fn Java_io_github_stickerstarpc_PlayActivity_axes(_: JNIEnv, _: JClass, lx: jfloat, ly: jfloat, rx: jfloat, ry: jfloat, hat_x: jfloat, hat_y: jfloat, left: jfloat, right: jfloat) {
++    let mut state = state();
++    state.pad.left = [lx, ly];
++    state.pad.right = [rx, ry];
++    for (button, down) in [
++        (Button::DPadLeft, hat_x < -0.5),
++        (Button::DPadRight, hat_x > 0.5),
++        (Button::DPadUp, hat_y > 0.5),
++        (Button::DPadDown, hat_y < -0.5),
++        (Button::LeftTrigger2, left > 0.4),
++        (Button::RightTrigger2, right > 0.4),
++    ] {
++        hold(&mut state.pad, button, down);
++    }
++    if lx.hypot(ly).max(rx.hypot(ry)) > 0.4 || !state.pad.buttons.is_empty() {
++        state.pad_used = true;
++    }
++}
++
++/// how a pick is going: copied so far (below 1), done w/ its path, or failed w/ why (none when it was only called off)
++#[unsafe(no_mangle)]
++extern "system" fn Java_io_github_stickerstarpc_PlayActivity_picked(mut env: JNIEnv, _: JClass, what: jint, fraction: jfloat, path: JString, error: JString) {
++    let what = match what {
++        0 => For::Game,
++        1 => For::Code,
++        2 => For::Background,
++        _ => For::Camera,
++    };
++    let mut text = |string: &JString| if string.is_null() { None } else { env.get_string(string).ok().map(String::from) };
++    let event = match (text(&path), text(&error)) {
++        (Some(path), _) => Event::Picked(what, path.into()),
++        (None, error) if fraction < 0.0 => Event::NotPicked(error),
++        _ => Event::Copying(fraction),
++    };
++    state().events.push_back(event);
++}
 diff --git a/crates/zakuro/src/cli.rs b/crates/zakuro/src/cli.rs
 index c1278b1..ea7c43e 100644
 --- a/crates/zakuro/src/cli.rs
@@ -10186,19 +11379,43 @@ A2><{9
 literal 0
 HcmV?d00001
 
+diff --git a/crates/zakuro/src/gui.rs b/crates/zakuro/src/gui.rs
+index c35a919..aafcfd7 100644
+--- a/crates/zakuro/src/gui.rs
++++ b/crates/zakuro/src/gui.rs
+@@ -16,6 +16,15 @@ impl Gui {
+     pub fn new(window: &Window) -> Gui {
+         let ctx = egui::Context::default();
+         ctx.set_fonts(fonts(system_fonts()));
++        if cfg!(target_os = "android") {
++            // what a finger hits
++            ctx.all_styles_mut(|style| {
++                style.spacing.button_padding = egui::vec2(12.0, 8.0);
++                style.spacing.interact_size.y = 34.0;
++                style.spacing.item_spacing = egui::vec2(10.0, 8.0);
++                style.spacing.icon_width = 24.0;
++            });
++        }
+         let state = egui_winit::State::new(
+             ctx.clone(),
+             ViewportId::ROOT,
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..7244112 100644
+index 301e984..4ea38ab 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
-@@ -3,6 +3,7 @@
+@@ -1,8 +1,11 @@
+ //! Zakuro's frontend, a window showing the game library or a game w/ a menu over it,
+ //! plus the loop that drives the emulated console one frame at a time
  
++#[cfg(target_os = "android")]
++mod android;
  mod audio;
  mod camera;
 +mod device_gyro;
  mod cli;
  mod gamepad;
  mod gui;
-@@ -15,13 +16,17 @@ mod pro_controller;
+@@ -15,14 +18,21 @@ mod pro_controller;
  mod recompile;
  mod report;
  mod settings;
@@ -10206,6 +11423,7 @@ index 301e984..7244112 100644
 +mod games;
 +mod qol;
 +mod smart_layout;
++mod touch_pad;
  mod zig;
  
  use std::path::{Path, PathBuf};
@@ -10213,11 +11431,28 @@ index 301e984..7244112 100644
  
  use winit::application::ApplicationHandler;
 -use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 +use winit::event::{ElementState, KeyEvent, MouseButton, Touch, TouchPhase, WindowEvent};
- use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
++#[cfg(not(target_os = "android"))]
++use winit::event_loop::EventLoop;
++use winit::event_loop::{ActiveEventLoop, ControlFlow};
  use winit::keyboard::{KeyCode, PhysicalKey};
  use winit::window::{Fullscreen, Window, WindowId};
-@@ -69,6 +74,70 @@ pub fn run(linked: Option<Linked>) {
+ 
+@@ -65,10 +75,95 @@ pub fn run(linked: Option<Linked>) {
+     run_with(linked, None)
+ }
+ 
++/// runs the emulator in an Android app, whose activity started this thread for it
++#[cfg(target_os = "android")]
++pub fn run_android(app: winit::platform::android::activity::AndroidApp) -> ! {
++    android::start(app);
++    run_with(None, None);
++    // winit makes one event loop a process, the app's next start needs a new one
++    std::process::exit(0);
++}
++
+ /// runs the emulator like run does, w/ an overlay over the game
  pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
      report::init();
  
@@ -10285,10 +11520,38 @@ index 301e984..7244112 100644
 +        });
 +    }
 +
++    // zakuro --recompile-for-android <game> <folder> [--download-compiler]: the game's phone file, for the Android app
++    if args.len() >= 4 && args[1] == "--recompile-for-android" {
++        let download = args.iter().any(|arg| arg == "--download-compiler");
++        std::process::exit(match recompile::for_android(Path::new(&args[2]), Path::new(&args[3]), download) {
++            Ok(()) => 0,
++            Err(error) => {
++                eprintln!("zakuro: making the phone file failed, {error}");
++                1
++            }
++        });
++    }
++
      let options = match cli::parse() {
          Ok(options) => options,
          Err(message) => {
-@@ -121,7 +190,13 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -86,6 +181,15 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+         settings.save();
+     }
+ 
++    // a phone's app has a games folder of its own, and starts w/ what suits a small screen and a phone's speed
++    #[cfg(target_os = "android")]
++    if settings.games.is_none() {
++        settings.games = Some(android::games_dir());
++        settings.layout = Screens::TallTop;
++        settings.resolution = 2;
++        settings.save();
++    }
++
+     let data_dir = options.data.clone().map(PathBuf::from).or_else(default_data_dir);
+     if let Some(dir) = &data_dir {
+         report::to_file(dir);
+@@ -121,7 +225,18 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          window: None,
          audio: None,
          mouse_down: false,
@@ -10297,12 +11560,17 @@ index 301e984..7244112 100644
 +        talking: false,
 +        remaster: None,
 +        finger: None,
++        fingers: Vec::new(),
++        touch_pad: touch_pad::TouchPad::default(),
++        touch_places: None,
++        pad_used: false,
++        suspended: false,
          tilting_from: None,
 +        device_gyro: None,
          cursor: (0.0, 0.0),
          last_title_update: Instant::now(),
          next_frame: Instant::now(),
-@@ -143,13 +218,77 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -143,13 +258,77 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          dlp_own: None,
          wireless_reboot: None,
          maximized_before_full_screen: false,
@@ -10381,7 +11649,47 @@ index 301e984..7244112 100644
              if let Some(file) = app.options.state_save.clone() {
                  // written beside it first, so a state cut short never replaces a whole one
                  let partial = PathBuf::from(format!("{file}.new"));
-@@ -319,17 +458,397 @@ fn paint_test_pattern(config: Config) -> System {
+@@ -178,6 +357,9 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+     };
+     app.apply_volume();
+ 
++    #[cfg(target_os = "android")]
++    let event_loop = android::event_loop().expect("create an event loop");
++    #[cfg(not(target_os = "android"))]
+     let event_loop = EventLoop::new().expect("create an event loop");
+     event_loop.set_control_flow(ControlFlow::Poll);
+     if let Err(error) = event_loop.run_app(&mut app) {
+@@ -203,15 +385,21 @@ fn show_folder(folder: &Path) {
+ 
+ /// the system's place for a program's data
+ fn default_data_dir() -> Option<PathBuf> {
+-    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+-    let dir = if cfg!(windows) {
+-        var("APPDATA")
+-    } else if cfg!(target_os = "macos") {
+-        var("HOME").map(|home| home.join("Library/Application Support"))
+-    } else {
+-        var("XDG_DATA_HOME").or_else(|| var("HOME").map(|home| home.join(".local/share")))
++    #[cfg(target_os = "android")]
++    let dir = Some(android::data_dir());
++    #[cfg(not(target_os = "android"))]
++    let dir = {
++        let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
++        let dir = if cfg!(windows) {
++            var("APPDATA")
++        } else if cfg!(target_os = "macos") {
++            var("HOME").map(|home| home.join("Library/Application Support"))
++        } else {
++            var("XDG_DATA_HOME").or_else(|| var("HOME").map(|home| home.join(".local/share")))
++        };
++        dir.map(|dir| dir.join("zakuro"))
+     };
+-    dir.map(|dir| dir.join("zakuro"))
++    dir
+ }
+ 
+ /// how long ago a state was saved, like a person would say it
+@@ -319,17 +507,397 @@ fn paint_test_pattern(config: Config) -> System {
      system
  }
  
@@ -10780,7 +12088,7 @@ index 301e984..7244112 100644
      let elapsed = start.elapsed();
      println!("{outcome:?} after {ran} frames in {elapsed:.2?}");
      println!(
-@@ -345,6 +864,44 @@ fn run_headless(system: &mut System, frames: u64) {
+@@ -345,6 +913,44 @@ fn run_headless(system: &mut System, frames: u64) {
      }
  }
  
@@ -10825,7 +12133,7 @@ index 301e984..7244112 100644
  /// a game being played
  struct Running {
      system: System,
-@@ -388,12 +945,39 @@ impl Running {
+@@ -388,12 +994,39 @@ impl Running {
      }
  }
  
@@ -10865,7 +12173,7 @@ index 301e984..7244112 100644
      linked: Option<Linked>,
      /// what the program built on Zakuro shows over the game, and the line it keeps in the corner now
      overlay: Option<Box<dyn GameOverlay>>,
-@@ -425,6 +1009,16 @@ struct App {
+@@ -425,6 +1058,25 @@ struct App {
      top_shape: settings::TopShape,
      /// the left button is down, and where the pointer is, in window pixels
      mouse_down: bool,
@@ -10879,10 +12187,19 @@ index 301e984..7244112 100644
 +    remaster: Option<qol::remaster::Remaster>,
 +    /// the finger touching the screen, a touch screen's own id for it
 +    finger: Option<u64>,
++    /// what each finger that's down does, from where it came down
++    fingers: Vec<(u64, Finger)>,
++    /// the buttons drawn on a touch screen, and where they are while they show
++    touch_pad: touch_pad::TouchPad,
++    touch_places: Option<touch_pad::Places>,
++    /// a controller was used after the last touch, which hides them
++    pad_used: bool,
++    /// an Android app that isn't in front: nothing runs or shows
++    suspended: bool,
      /// where the pointer was when the right button went down, it tilts the console while held
      tilting_from: Option<(f32, f32)>,
      cursor: (f32, f32),
-@@ -467,6 +1061,31 @@ struct App {
+@@ -467,6 +1119,31 @@ struct App {
      wireless_reboot: Option<[u8; 16]>,
      /// the window was maximized when it went full screen, leaving full screen brings that back
      maximized_before_full_screen: bool,
@@ -10914,7 +12231,48 @@ index 301e984..7244112 100644
      /// the layout or the scale changed while the window was full screen, which kept its size,
      /// so leaving full screen fits the window to them
      resize_after_full_screen: bool,
-@@ -547,7 +1166,7 @@ impl ApplicationHandler for App {
+@@ -516,13 +1193,39 @@ fn skips_showing(playing: bool, behind: bool, waits: bool, skipped: u32) -> bool
+ }
+ 
+ /// what the player is told when the 3D can't be drawn on the GPU
++#[cfg(target_os = "android")]
++const GPU_FALLBACK: &str = "This phone's graphics chip or its driver can't draw the game's 3D, so the processor draws it, much slower. \
++A system update may bring a newer driver. zakuro.log says what's missing: please report it with your phone's model.";
++#[cfg(not(target_os = "android"))]
+ const GPU_FALLBACK: &str = "The 3D can't be drawn on the GPU, as Vulkan isn't working on this computer, so it's drawn in software. \
+ Games run much slower that way, and texture packs are left out. Updating the graphics driver usually fixes it; the log says \
+ what went wrong. To draw in software without this message, turn off \"Draw the 3D on the GPU\" in Settings, Graphics.";
+ 
++/// what a finger on a touch screen does
++#[derive(Debug, Clone, Copy, PartialEq)]
++enum Finger {
++    /// holds a button or the circle pad
++    Pad,
++    /// in the controller's menu, where it came down, how far down it dragged the selection so far and whether it did
++    Panel { start: (f32, f32), from: f32, dragged: bool },
++    /// the bottom screen or the menus
++    Rest,
++}
++
+ impl ApplicationHandler for App {
+     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+-        if self.window.is_some() {
++        if std::mem::take(&mut self.suspended) {
++            event_loop.set_control_flow(ControlFlow::Poll);
++            self.next_frame = Instant::now();
++        }
++        if let (Some(window), Some(backend)) = (&self.window, &mut self.backend) {
++            // an Android app back in front has its window again, w/ a new surface
++            if cfg!(target_os = "android") {
++                if let Err(error) = backend.resume(window) {
++                    log::error!("the window's surface didn't come back, {error}");
++                    event_loop.exit();
++                }
++            }
+             return;
+         }
+ 
+@@ -547,7 +1250,7 @@ impl ApplicationHandler for App {
          match backend {
              Ok((window, mut backend)) => {
                  log::info!("presenting with the {} backend", backend.name());
@@ -10923,7 +12281,43 @@ index 301e984..7244112 100644
                  backend.set_orientation(self.orientation.screen_orientation());
                  backend.set_top_width(self.active.top_shape.width());
                  backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
-@@ -601,6 +1220,9 @@ impl ApplicationHandler for App {
+@@ -568,7 +1271,35 @@ impl ApplicationHandler for App {
+         }
+     }
+ 
++    /// an Android app that's left loses its window, and waits till it's back
++    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
++        if !cfg!(target_os = "android") {
++            return;
++        }
++        log::info!("the app isn't in front anymore, the game waits");
++        self.suspended = true;
++        self.fingers.clear();
++        self.touch_pad.release();
++        self.finger = None;
++        self.mouse_down = false;
++        self.keyboard.release();
++        self.keyboard.touch(None);
++        if let Some(audio) = &self.audio {
++            audio.hold();
++        }
++        if !self.backend.as_mut().is_some_and(Backend::suspend) {
++            // made again w/ the window
++            self.gui = None;
++            self.backend = None;
++            self.window = None;
++        }
++        event_loop.set_control_flow(ControlFlow::Wait);
++    }
++
+     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
++        if let WindowEvent::Touch(Touch { phase, location, id, .. }) = event {
++            return self.finger_event(phase, id, (location.x as f32, location.y as f32));
++        }
+         // Tab is fast forward while a game runs, not a key for moving the UI's focus around
+         let (tab, repeat) = match &event {
+             WindowEvent::KeyboardInput { event, .. } => (event.physical_key == PhysicalKey::Code(KeyCode::Tab), event.repeat),
+@@ -601,6 +1332,9 @@ impl ApplicationHandler for App {
              WindowEvent::MouseInput { state, button, .. } => {
                  if button == MouseButton::Left {
                      self.mouse_down = state == ElementState::Pressed && !self.pointer_taken(consumed);
@@ -10933,13 +12327,135 @@ index 301e984..7244112 100644
                      self.touch();
                  }
                  if button == MouseButton::Right {
-@@ -614,6 +1236,32 @@ impl ApplicationHandler for App {
-                 self.touch();
-                 self.tilt();
-             }
-+            // a finger on a touch screen touches the bottom screen like the left button does, the first finger down counts
-+            WindowEvent::Touch(Touch { phase, location, id, .. }) => {
-+                let position = (location.x as f32, location.y as f32);
+@@ -620,12 +1354,333 @@ impl ApplicationHandler for App {
+     }
+ 
+     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+-        if let Some(window) = &self.window {
++        if let Some(window) = self.window.as_ref().filter(|_| !self.suspended) {
+             window.request_redraw();
+         }
+     }
+ }
+ 
++/// the fingers, and what else an Android app's told
++impl App {
++    /// do the buttons on the touch screen show at all now, if not for a menu over them
++    fn touch_shown(&self) -> bool {
++        match self.settings.touch.show {
++            touch_pad::Show::On => true,
++            touch_pad::Show::Off => false,
++            touch_pad::Show::Auto => cfg!(target_os = "android") && !self.pad_used,
++        }
++    }
++
++    /// where they go this frame, and the part of the window that leaves the screens
++    fn place_touch_pad(&mut self) {
++        let Some(window) = &self.window else { return };
++        let size = window.inner_size();
++        let (width, height) = (size.width.max(1) as f32, size.height.max(1) as f32);
++        let upright = self.upright();
++        zakuro_gpu::set_area(if upright { [0.0, 0.0, 1.0, touch_pad::upright_part(width, height)] } else { [0.0, 0.0, 1.0, 1.0] });
++        let screens = self.screens();
++        if self.layout == Screens::TallTop && self.view().is_none() {
++            if let Some(backend) = &mut self.backend {
++                // it depends on how the phone's held
++                backend.set_layout(screens);
++            }
++        }
++        let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
++        let touched = self.touch_shown();
++        self.pad_panel.touch = touched;
++        if !touched {
++            self.menus.minimap_edge = None;
++        }
++        if !touched || self.game.is_none() || self.menus.over_game() || self.pad_panel.open || typing || self.menus.message.is_some() {
++            if self.touch_places.take().is_some() {
++                self.touch_pad.release();
++                self.fingers.retain(|(_, finger)| *finger != Finger::Pad);
++            }
++            return;
++        }
++        let (top, bottom) = layout(size.width, size.height, screens, self.shown_orientation().screen_orientation(), self.shown_top_width(), self.active.integer_scale);
++        let map = self.remaster.as_ref().is_some_and(|remaster| remaster.profile.remaster.iter().any(|choice| choice.key == "minimap"));
++        self.menus.minimap_edge = top.filter(|_| !upright).map(|top| (top.x + top.width) / width);
++        self.touch_places = Some(touch_pad::Places::new(width, height, bottom, &self.settings.touch, map));
++    }
++
++    /// is the window a phone's held upright, w/ the touch controls under the screens
++    fn upright(&self) -> bool {
++        let upright = self.window.as_ref().is_some_and(|window| window.inner_size().height > window.inner_size().width);
++        upright && self.touch_shown() && self.game.is_some()
++    }
++
++    /// a finger came down, moved or left: the controls have it, the controller's menu, or else it's a pointer,
++    /// which touches the bottom screen like the left button does, the first one down counts
++    fn finger_event(&mut self, phase: TouchPhase, id: u64, position: (f32, f32)) {
++        let place = self.fingers.iter().position(|(finger, _)| *finger == id);
++        let finger = match (phase, place) {
++            (TouchPhase::Started, place) => {
++                if let Some(place) = place {
++                    self.fingers.remove(place);
++                }
++                self.pad_used = false;
++                let panel = self.pad_panel.open && !self.menus.over_game();
++                let mut finger = if panel { Finger::Panel { start: position, from: position.1, dragged: false } } else { Finger::Rest };
++                if let (false, Some(places)) = (panel, &self.touch_places) {
++                    match self.touch_pad.event(phase, id, [position.0, position.1], places, &self.settings.touch) {
++                        touch_pad::Took::No => {}
++                        touch_pad::Took::Yes => finger = Finger::Pad,
++                        touch_pad::Took::Pressed(control) => {
++                            finger = Finger::Pad;
++                            self.control_pressed(control);
++                        }
++                    }
++                }
++                self.fingers.push((id, finger));
++                finger
++            }
++            (_, Some(place)) => self.fingers[place].1,
++            // it came down before a menu opened or closed
++            (_, None) => return,
++        };
++        let lifted = matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled);
++        if lifted {
++            self.fingers.retain(|(finger, _)| *finger != id);
++        }
++        match finger {
++            Finger::Pad if phase == TouchPhase::Started => {}
++            Finger::Pad => {
++                if let Some(places) = &self.touch_places {
++                    if let touch_pad::Took::Pressed(control) = self.touch_pad.event(phase, id, [position.0, position.1], places, &self.settings.touch) {
++                        self.control_pressed(control);
++                    }
++                }
++            }
++            Finger::Panel { start, from, dragged } => {
++                let points = self.gui.as_ref().map_or(1.0, |gui| gui.ctx.pixels_per_point());
++                let still = (position.0 - start.0).hypot(position.1 - start.1) < 10.0 * points;
++                let dragged = dragged || !still;
++                if dragged && self.pad_panel.confirm.is_none() {
++                    self.pad_panel.dragged.set(self.pad_panel.dragged.get() + (position.1 - from) / points);
++                    if let Some((_, finger)) = self.fingers.iter_mut().find(|(finger, _)| *finger == id) {
++                        *finger = Finger::Panel { start, from: position.1, dragged };
++                    }
++                }
++                if phase == TouchPhase::Ended && !dragged {
++                    self.tap_panel(position);
++                }
++            }
++            Finger::Rest => {
++                let event = WindowEvent::Touch(Touch {
++                    device_id: winit::event::DeviceId::dummy(),
++                    phase,
++                    location: winit::dpi::PhysicalPosition::new(f64::from(position.0), f64::from(position.1)),
++                    force: None,
++                    id,
++                });
++                let consumed = match (&mut self.gui, &self.window) {
++                    (Some(gui), Some(window)) => gui.event(window, &event),
++                    _ => false,
++                };
 +                match phase {
 +                    TouchPhase::Started if self.finger.is_none() => {
 +                        self.finger = Some(id);
@@ -10963,10 +12479,190 @@ index 301e984..7244112 100644
 +                    _ => {}
 +                }
 +            }
-             WindowEvent::RedrawRequested => self.step(event_loop),
-             _ => {}
-         }
-@@ -644,6 +1292,7 @@ impl App {
++        }
++    }
++
++    /// what of the controller's menu is at a point of the window
++    fn panel_tap(&self, (x, y): (f32, f32)) -> pad_panel::Tap {
++        let points = self.gui.as_ref().map_or(1.0, |gui| gui.ctx.pixels_per_point());
++        self.pad_panel.tap(egui::pos2(x / points, y / points))
++    }
++
++    /// a tap in the controller's menu: a row is picked, a tab opened, a question answered
++    fn tap_panel(&mut self, position: (f32, f32)) {
++        use gilrs::Button;
++        use pad_panel::Tap;
++        match self.panel_tap(position) {
++            Tap::Row(row) => {
++                self.pad_panel.row = row;
++                self.panel_button(Button::South);
++            }
++            Tap::Step(row, step) => {
++                self.pad_panel.row = row;
++                self.panel_button(if step > 0 { Button::DPadRight } else { Button::DPadLeft });
++            }
++            Tap::Tab(tab) => self.pad_panel.open_tab(tab),
++            Tap::Back => self.panel_button(Button::East),
++            Tap::Close | Tap::Outside => self.pad_panel.open = false,
++            Tap::Yes => self.panel_button(Button::South),
++            Tap::No => self.panel_button(Button::East),
++            Tap::More(step) => self.panel_button(if step > 0 { Button::DPadRight } else { Button::DPadLeft }),
++            Tap::Nothing => {}
++        }
++    }
++
++    /// a controller's button for its menu
++    fn panel_button(&mut self, button: gilrs::Button) {
++        let (rows, tabs) = (self.panel_rows(self.pad_panel.tab).len(), self.panel_tabs());
++        if let Some(press) = self.pad_panel.button(button, rows, &tabs) {
++            self.panel_press(press);
++        }
++    }
++
++    /// one of the touch controls was pressed: the game sees its buttons held, the rest happens here
++    fn control_pressed(&mut self, control: touch_pad::Control) {
++        use gilrs::Button;
++        use touch_pad::Control;
++        use zakuro_core::services::hid::PadState;
++        #[cfg(target_os = "android")]
++        if self.settings.touch.buzz {
++            android::buzz(12);
++        }
++        match control {
++            Control::Menu if self.pad_panel.open => self.pad_panel.open = false,
++            // before the game's going, its own menu (reset, the library, settings) is what there is
++            Control::Menu if !self.context.gameplay => self.menus.menu_open = true,
++            Control::Menu => self.open_panel(),
++            Control::Map => self.toggle_map(),
++            Control::Button(button, _) if self.pad_panel.open => {
++                let button = [
++                    (PadState::A, Button::South),
++                    (PadState::B, Button::East),
++                    (PadState::L, Button::LeftTrigger),
++                    (PadState::R, Button::RightTrigger),
++                    (PadState::START, Button::Start),
++                ]
++                .into_iter()
++                .find_map(|(console, own)| (console == button).then_some(own));
++                if let Some(button) = button {
++                    self.panel_button(button);
++                }
++            }
++            _ => {}
++        }
++    }
++
++    fn open_panel(&mut self) {
++        self.pad_panel.show();
++        let tabs = self.panel_tabs();
++        if !tabs.contains(&self.pad_panel.tab) {
++            self.pad_panel.tab = tabs[0];
++        }
++        self.keyboard.release();
++    }
++
++    /// shows or hides the mini map, when the game has one
++    fn toggle_map(&mut self) {
++        let Some(remaster) = self.remaster.as_mut().filter(|remaster| remaster.profile.remaster.iter().any(|choice| choice.key == "minimap")) else { return };
++        let on = remaster.value("minimap") == 0;
++        remaster.options.set("minimap", i64::from(on));
++        remaster.options.save();
++        self.menus.toast = Some((format!("Mini map {}", if on { "on" } else { "off" }), Instant::now()));
++    }
++
++    /// what the app's activity said since the last frame
++    #[cfg(target_os = "android")]
++    fn android_events(&mut self) {
++        use android::{Event, For};
++        if android::take_pad_used() {
++            self.pad_used = true;
++        }
++        for event in android::events() {
++            match event {
++                Event::Touch(phase, id, [x, y]) => self.finger_event(phase, id, (x, y)),
++                Event::Back => self.back(),
++                Event::Copying(part) => self.menus.message = Some(format!("Copying the file… {:.0}%", part * 100.0)),
++                Event::NotPicked(error) => self.menus.message = error,
++                Event::Picked(For::Game, _) => {
++                    self.menus.message = None;
++                    self.settings.games = Some(android::games_dir());
++                    self.settings.save();
++                    self.library.scan(&android::games_dir());
++                }
++                Event::Picked(For::Code, path) => {
++                    self.menus.message = Some(match self.take_code(&path) {
++                        Ok(name) => format!("{name} is set up and runs at full speed now."),
++                        Err(error) => {
++                            let _ = std::fs::remove_file(&path);
++                            error
++                        }
++                    })
++                }
++                Event::Picked(For::Background, path) => {
++                    self.menus.message = None;
++                    self.settings.background = Some(path);
++                    self.settings.save();
++                }
++                Event::Picked(For::Camera, path) => {
++                    self.menus.message = None;
++                    self.settings.camera = CameraSource::Picture;
++                    self.settings.camera_picture = Some(path);
++                    self.apply_settings();
++                }
++            }
++        }
++    }
++
++    /// puts a game's recompiled code where it's loaded from, and says which game's it is
++    #[cfg(target_os = "android")]
++    fn take_code(&mut self, path: &Path) -> Result<String, String> {
++        if !android::is_our_code(path) {
++            return Err("That isn't a phone file. Make one from your game on a computer (the guide is in the project's README), it ends in .so.".to_owned());
++        }
++        // it's named after its game
++        let named = path.file_stem().and_then(|name| u64::from_str_radix(name.to_str()?.get(..16)?, 16).ok());
++        let known = |id: &u64| self.library.games.iter().any(|game| game.program_id == *id);
++        let id = match (named.filter(known), &self.library.games[..]) {
++            (Some(id), _) => id,
++            (None, [only]) if named.is_none() => only.program_id,
++            (None, []) => return Err("Add your game first, then its phone file.".to_owned()),
++            _ => return Err("That phone file is for another game, or its name was changed. It should start with the game's number, like 00040000000A5F00.so.".to_owned()),
++        };
++        let name = self.library.games.iter().find(|game| game.program_id == id).map_or_else(|| "The game".to_owned(), |game| game.name.clone());
++        let to = zakuro_core::recompiled::place(id).ok_or("There's no folder for it on this phone.")?;
++        std::fs::rename(path, &to).map_err(|error| format!("It can't be put in its place: {error}"))?;
++        self.library.recompiled(id);
++        log::info!("the code for {id:016X} is in {}", to.display());
++        Ok(name)
++    }
++
++    /// Android's Back button: a step back in what's open, the game's menu when nothing is
++    #[cfg(target_os = "android")]
++    fn back(&mut self) {
++        if self.menus.message.take().is_some() {
++            return;
++        }
++        if self.menus.settings_open || self.menus.game_settings.is_some() {
++            self.menus.settings_open = false;
++            self.menus.game_settings = None;
++        } else if self.menus.multiplayer_open || self.menus.cheats_open {
++            self.menus.multiplayer_open = false;
++            self.menus.cheats_open = false;
++        } else if self.pad_panel.open {
++            self.panel_button(gilrs::Button::East);
++        } else if self.game.is_some() {
++            self.menus.menu_open = !self.menus.menu_open;
++            self.keyboard.release();
++        } else {
++            android::leave();
++        }
++    }
++}
++
+ impl App {
+     /// the id of the running game, none w/o one or w/ the test pattern
+     fn program_id(&self) -> Option<u64> {
+@@ -644,6 +1699,7 @@ impl App {
              find_recompiled: !interpret,
              hardware_renderer: self.options.hardware_rasterizer.unwrap_or(settings.hardware_rasterizer),
              texture_packs: settings.texture_packs,
@@ -10974,7 +12670,7 @@ index 301e984..7244112 100644
              interpolate: settings.frame_interpolation,
              enhancements: settings
                  .enhancements
-@@ -689,6 +1338,9 @@ impl App {
+@@ -689,6 +1745,9 @@ impl App {
      /// starts the game at path in place of any other, w/ what it has of its own in the settings
      fn play(&mut self, path: &Path) -> Result<(), String> {
          // the old game and what it holds on the GPU go first, its sound too, and the overlay's line about it
@@ -10984,7 +12680,7 @@ index 301e984..7244112 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(audio) = &self.audio {
-@@ -701,9 +1353,21 @@ impl App {
+@@ -701,9 +1760,21 @@ impl App {
          let known = self.library.games.iter().find(|game| game.path == path && game.problem.is_none()).map(|game| game.program_id);
          let program_id = known.or_else(|| Some(zakuro_fs::Title::load(path).ok()?.program_id()));
          self.active = self.settings.for_game(program_id);
@@ -11006,7 +12702,7 @@ index 301e984..7244112 100644
          }
          self.apply_layout();
          started
-@@ -724,6 +1388,10 @@ impl App {
+@@ -724,6 +1795,10 @@ impl App {
              config.dlc = dlc.into_iter().map(|dlc| dlc.path).collect();
              config.dlp_child = dlp_child.map(|child| child.path);
          }
@@ -11017,7 +12713,7 @@ index 301e984..7244112 100644
          // a recording starts the clock at a known time, for playing it back
          let record = std::env::var_os("ZAKURO_RECORD").map(PathBuf::from);
          let clock = zakuro_core::memory::config::host_clock();
-@@ -753,6 +1421,8 @@ impl App {
+@@ -753,6 +1828,8 @@ impl App {
              .or_else(|| Some(library::Smdh::parse(system.title.as_ref()?.exefs_file("icon")?)?.name).filter(|name| !name.is_empty()))
              .or_else(|| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
              .unwrap_or_default();
@@ -11026,7 +12722,7 @@ index 301e984..7244112 100644
          let mut game = Running::new(system, path.to_owned(), name);
          game.replay = replay;
          if let Some(record) = record {
-@@ -798,6 +1468,9 @@ impl App {
+@@ -798,6 +1875,9 @@ impl App {
      }
  
      fn back_to_library(&mut self) {
@@ -11036,7 +12732,7 @@ index 301e984..7244112 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(room) = &self.room {
-@@ -810,6 +1483,7 @@ impl App {
+@@ -810,6 +1890,7 @@ impl App {
          self.keyboard.release();
          // what the game had of its own goes w/ it
          self.active = self.settings.clone();
@@ -11044,7 +12740,7 @@ index 301e984..7244112 100644
          self.apply_layout();
      }
  
-@@ -822,6 +1496,7 @@ impl App {
+@@ -822,6 +1903,7 @@ impl App {
          }
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -11052,7 +12748,7 @@ index 301e984..7244112 100644
          self.apply_layout();
      }
  
-@@ -847,6 +1522,57 @@ impl App {
+@@ -847,6 +1929,45 @@ impl App {
              // fast forward while it's held
              self.fast_forward_key = pressed && self.game.is_some();
          }
@@ -11073,11 +12769,7 @@ index 301e984..7244112 100644
 +                _ => None,
 +            };
 +            if let Some(button) = button {
-+                let rows = self.panel_rows(self.pad_panel.tab).len();
-+                let tabs = self.panel_tabs();
-+                if let Some(press) = self.pad_panel.button(button, rows, &tabs) {
-+                    self.panel_press(press);
-+                }
++                self.panel_button(button);
 +            }
 +            return;
 +        }
@@ -11085,10 +12777,7 @@ index 301e984..7244112 100644
 +        if pressed && !event.repeat && matches!(code, KeyCode::KeyM | KeyCode::KeyN) && self.game.is_some() && !self.menus.over_game() && !self.settings.keys.binds(code) {
 +            if let Some(remaster) = self.remaster.as_mut().filter(|remaster| remaster.profile.remaster.iter().any(|choice| choice.key == "minimap")) {
 +                if code == KeyCode::KeyM {
-+                    let on = remaster.value("minimap") == 0;
-+                    remaster.options.set("minimap", i64::from(on));
-+                    remaster.options.save();
-+                    self.menus.toast = Some((format!("Mini map {}", if on { "on" } else { "off" }), Instant::now()));
++                    self.toggle_map();
 +                } else {
 +                    self.menus.minimap_legend = !self.menus.minimap_legend;
 +                    if self.menus.minimap_legend && remaster.value("minimap") == 0 {
@@ -11099,18 +12788,13 @@ index 301e984..7244112 100644
 +            }
 +        }
 +        if pressed && !event.repeat && code == KeyCode::F2 && self.game.is_some() && !self.menus.over_game() && !self.settings.keys.binds(KeyCode::F2) {
-+            self.pad_panel.show();
-+            let tabs = self.panel_tabs();
-+            if !tabs.contains(&self.pad_panel.tab) {
-+                self.pad_panel.tab = tabs[0];
-+            }
-+            self.keyboard.release();
++            self.open_panel();
 +            return;
 +        }
          if pressed && !event.repeat {
              match code {
                  KeyCode::Escape if self.game.is_some() => {
-@@ -863,6 +1589,10 @@ impl App {
+@@ -863,6 +1984,10 @@ impl App {
                  KeyCode::F11 => self.toggle_fullscreen(),
                  KeyCode::F5 if self.game.is_some() => self.save_state(),
                  KeyCode::F8 if self.game.is_some() => self.load_state(),
@@ -11121,7 +12805,7 @@ index 301e984..7244112 100644
                  _ => {}
              }
          }
-@@ -882,12 +1612,61 @@ impl App {
+@@ -882,12 +2007,52 @@ impl App {
  
      /// takes in the controllers' buttons, a binding waiting for one takes it, and Home opens and closes the menu over the game
      fn poll_gamepads(&mut self) {
@@ -11146,23 +12830,14 @@ index 301e984..7244112 100644
 +                if self.pad_panel.open {
 +                    self.pad_panel.open = false;
 +                } else if self.context.gameplay {
-+                    self.pad_panel.show();
-+                    let tabs = self.panel_tabs();
-+                    if !tabs.contains(&self.pad_panel.tab) {
-+                        self.pad_panel.tab = tabs[0];
-+                    }
-+                    self.keyboard.release();
++                    self.open_panel();
 +                } else {
 +                    self.menus.toast = Some(("Cheats open during gameplay".to_owned(), Instant::now()));
 +                }
 +                continue;
 +            }
 +            if self.pad_panel.open && self.menus.rebinding_pad.is_none() && button != gilrs::Button::Mode {
-+                let rows = self.panel_rows(self.pad_panel.tab).len();
-+                let tabs = self.panel_tabs();
-+                if let Some(press) = self.pad_panel.button(button, rows, &tabs) {
-+                    self.panel_press(press);
-+                }
++                self.panel_button(button);
 +                continue;
 +            }
              if let Some(index) = self.menus.rebinding_pad.take() {
@@ -11183,7 +12858,7 @@ index 301e984..7244112 100644
              } else if button == gilrs::Button::Mode && self.game.is_some() {
                  self.menus.menu_open = !self.menus.menu_open;
                  self.keyboard.release();
-@@ -895,6 +1674,17 @@ impl App {
+@@ -895,6 +2060,20 @@ impl App {
          }
      }
  
@@ -11193,6 +12868,9 @@ index 301e984..7244112 100644
 +            view.layout
 +        } else if self.inset && self.layout == Screens::TopOnly {
 +            zakuro_gpu::ScreenLayout::TopWithInset
++        } else if self.layout == Screens::TallTop && self.upright() {
++            // there's no room beside the bottom screen to keep free
++            zakuro_gpu::ScreenLayout::Stacked
 +        } else {
 +            self.layout.screens()
 +        }
@@ -11201,7 +12879,7 @@ index 301e984..7244112 100644
      /// is the pointer busy w/ something other than the game
      fn pointer_taken(&self, consumed: bool) -> bool {
          consumed || self.game.is_none() || self.menus.menu_open || self.gui.as_ref().is_some_and(Gui::wants_pointer)
-@@ -904,7 +1694,10 @@ impl App {
+@@ -904,7 +2083,10 @@ impl App {
      fn touch(&mut self) {
          let Some(window) = &self.window else { return };
          let size = window.inner_size();
@@ -11213,7 +12891,7 @@ index 301e984..7244112 100644
          // w/ the top screen alone there's nothing to touch
          let Some(bottom) = bottom else {
              self.keyboard.touch(None);
-@@ -915,12 +1708,16 @@ impl App {
+@@ -915,12 +2097,16 @@ impl App {
          let inside = x >= 0.0 && y >= 0.0 && x < bottom.width && y < bottom.height;
          self.keyboard.touch((self.mouse_down && inside).then(|| {
              let (u, v) = (x / bottom.width, y / bottom.height);
@@ -11231,7 +12909,7 @@ index 301e984..7244112 100644
              (((u * 320.0) as u16).min(319), ((v * 240.0) as u16).min(239))
          }));
      }
-@@ -969,6 +1766,7 @@ impl App {
+@@ -969,6 +2155,7 @@ impl App {
      fn apply_settings(&mut self) {
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -11239,7 +12917,7 @@ index 301e984..7244112 100644
          if let Some(game) = &mut self.game {
              if game.system.gpu.interpolates() != self.active.frame_interpolation {
                  let on = game.system.set_interpolation(self.active.frame_interpolation);
-@@ -1036,6 +1834,12 @@ impl App {
+@@ -1036,6 +2223,12 @@ impl App {
          }
      }
  
@@ -11252,7 +12930,7 @@ index 301e984..7244112 100644
      /// puts the screens' arrangement and the window scale to use, sizing the window to them
      fn apply_layout(&mut self) {
          if let Some(backend) = &mut self.backend {
-@@ -1049,8 +1853,9 @@ impl App {
+@@ -1049,8 +2242,9 @@ impl App {
              self.layout = self.active.layout;
              self.orientation = self.active.orientation;
              self.top_shape = self.active.top_shape;
@@ -11263,15 +12941,70 @@ index 301e984..7244112 100644
                  backend.set_orientation(self.orientation.screen_orientation());
              }
              // a full screen or maximized window keeps its size, resizing it would take it out of that, full screen fits it on leaving
-@@ -1343,6 +2148,7 @@ impl App {
+@@ -1193,6 +2387,12 @@ impl App {
+                     let folder = zakuro_core::mods::dir(data_dir, program_id);
+                     let made = std::fs::create_dir_all(folder.join("romfs")).and_then(|()| std::fs::create_dir_all(folder.join("textures")));
+                     match made {
++                        Ok(()) if cfg!(target_os = "android") => {
++                            self.menus.message = Some(format!(
++                                "The mods folder is made. In the phone's Files app, open Play Sticker Star in its side menu, then mods, {program_id:016X}: files that replace the game's go in romfs, a texture pack in textures. Over USB it's {}.",
++                                folder.display()
++                            ));
++                        }
+                         Ok(()) => show_folder(&folder),
+                         Err(error) => self.menus.message = Some(format!("The mods folder can't be made: {error}")),
+                     }
+@@ -1205,6 +2405,21 @@ impl App {
+                 }
+             }
+             Action::CancelWaiting => self.waiting.clear(),
++            #[cfg(target_os = "android")]
++            Action::ChooseFolder => android::pick(android::For::Game, &android::games_dir(), ""),
++            #[cfg(target_os = "android")]
++            Action::AddCode => {
++                if let Some(folder) = zakuro_core::recompiled::place(0).and_then(|path| Some(path.parent()?.join("incoming"))) {
++                    android::pick(android::For::Code, &folder, "");
++                }
++            }
++            #[cfg(target_os = "android")]
++            Action::ChooseCameraPicture => android::pick(android::For::Camera, &android::data_dir(), "camera-picture"),
++            #[cfg(target_os = "android")]
++            Action::ChooseBackground => android::pick(android::For::Background, &android::data_dir(), "library-picture"),
++            #[cfg(not(target_os = "android"))]
++            Action::AddCode => {}
++            #[cfg(not(target_os = "android"))]
+             Action::ChooseFolder => {
+                 if let Some(folder) = rfd::FileDialog::new().set_title("Where your games are").pick_folder() {
+                     self.settings.games = Some(folder.clone());
+@@ -1227,6 +2442,7 @@ impl App {
+                 }
+                 self.dlp_own = None;
+             }
++            #[cfg(not(target_os = "android"))]
+             Action::ChooseCameraPicture => {
+                 let picked = rfd::FileDialog::new()
+                     .set_title("A picture for the cameras")
+@@ -1238,6 +2454,7 @@ impl App {
+                     self.apply_settings();
+                 }
+             }
++            #[cfg(not(target_os = "android"))]
+             Action::ChooseBackground => {
+                 let picked = rfd::FileDialog::new()
+                     .set_title("A picture for the library")
+@@ -1342,7 +2559,11 @@ impl App {
+         }
          self.library.poll();
          self.poll_jobs();
++        #[cfg(target_os = "android")]
++        self.android_events();
          self.poll_gamepads();
++        self.place_touch_pad();
 +        self.panel_hold();
          // a room that went away takes the game's local wireless w/ it
          if self.room.as_ref().is_some_and(|room| !room.open()) {
              self.leave_room();
-@@ -1352,12 +2158,39 @@ impl App {
+@@ -1352,12 +2573,39 @@ impl App {
  
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
@@ -11305,7 +13038,7 @@ index 301e984..7244112 100644
 +            && match &self.remaster {
 +                Some(remaster) if remaster.facts.battle != 0 => match remaster.value("slowmo") {
 +                    // Sticker Star has no use for ZL, so it's read even when it's mapped
-+                    1 => pad && self.gamepads.holding(gilrs::Button::LeftTrigger2),
++                    1 => self.touch_pad.buttons().contains(zakuro_core::services::hid::PadState::ZL) || (pad && self.gamepads.holding(gilrs::Button::LeftTrigger2)),
 +                    2 => true,
 +                    _ => false,
 +                },
@@ -11315,7 +13048,7 @@ index 301e984..7244112 100644
          if fast {
              // the output waits out fast forward instead of running dry
              if let Some(audio) = &self.audio {
-@@ -1384,8 +2217,12 @@ impl App {
+@@ -1384,8 +2632,12 @@ impl App {
          }
  
          self.next_frame += FRAME_TIME;
@@ -11329,7 +13062,7 @@ index 301e984..7244112 100644
                  // n frames in one frame's time, never more than a frame behind
                  Some(times) => (self.next_frame - FRAME_TIME + FRAME_TIME / times).max(Instant::now() - FRAME_TIME),
                  // nothing to wait for
-@@ -1424,7 +2261,12 @@ impl App {
+@@ -1424,7 +2676,12 @@ impl App {
              }
              if let Some(window) = &self.window {
                  let title = match &self.game {
@@ -11343,7 +13076,7 @@ index 301e984..7244112 100644
                      None => "Zakuro".to_owned(),
                  };
                  window.set_title(&title);
-@@ -1443,19 +2285,155 @@ impl App {
+@@ -1443,19 +2700,162 @@ impl App {
  
      /// runs one frame of the game
      fn emulate(&mut self) {
@@ -11399,6 +13132,13 @@ index 301e984..7244112 100644
 +                // what was held to close the menu stays out of the game till it's let go
 +                let keys = self.keyboard.state();
 +                let mut state = self.gamepads.apply(keys.clone());
++                if let Some(places) = &self.touch_places {
++                    state.buttons |= self.touch_pad.buttons();
++                    let [x, y] = self.touch_pad.stick(places, &self.settings.touch);
++                    if x != 0.0 || y != 0.0 {
++                        (state.circle_x, state.circle_y) = (x, y);
++                    }
++                }
 +                self.menu_held &= state.buttons;
 +                state.buttons.remove(self.menu_held);
 +                state
@@ -11501,7 +13241,7 @@ index 301e984..7244112 100644
          // the overlay reads the game the program was built on, not another one its library opened
          let ours = self.linked.as_ref().is_none_or(|linked| game.system.title.as_ref().is_some_and(|title| title.program_id() == linked.program_id()));
          if let Some(overlay) = self.overlay.as_mut().filter(|_| ours) {
-@@ -1611,6 +2589,11 @@ impl App {
+@@ -1611,6 +3011,11 @@ impl App {
      fn save_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -11513,7 +13253,7 @@ index 301e984..7244112 100644
          let Some(game) = &mut self.game else { return };
          let started = Instant::now();
          let saved = game.system.save_state().and_then(|bytes| {
-@@ -1622,6 +2605,8 @@ impl App {
+@@ -1622,6 +3027,8 @@ impl App {
          });
          match saved {
              Ok(()) => {
@@ -11522,7 +13262,7 @@ index 301e984..7244112 100644
                  log::info!("saved the state to {} in {:?}", path.display(), started.elapsed());
                  self.menus.toast = Some((format!("Saved to slot {slot}"), Instant::now()));
              }
-@@ -1635,17 +2620,25 @@ impl App {
+@@ -1635,17 +3042,25 @@ impl App {
      fn load_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -11550,7 +13290,7 @@ index 301e984..7244112 100644
                  self.menus.menu_open = false;
                  // the overlay's line was about the memory b4, the next frame gives the one about the state
                  self.overlay_corner = None;
-@@ -1658,6 +2651,748 @@ impl App {
+@@ -1658,6 +3073,768 @@ impl App {
          self.next_frame = Instant::now();
      }
  
@@ -11661,7 +13401,13 @@ index 301e984..7244112 100644
 +                qol::remaster::Request::Minimap(map) => self.menus.minimap = map,
 +                qol::remaster::Request::MinimapDebug(lines) => self.menus.minimap_debug = lines,
 +                qol::remaster::Request::EnemyHp(enemies) => self.menus.enemy_hp = enemies,
-+                qol::remaster::Request::Rumble(strong, weak, ms) => self.gamepads.rumble(strong, weak, ms),
++                qol::remaster::Request::Rumble(strong, weak, ms) => {
++                    #[cfg(target_os = "android")]
++                    if self.settings.touch.buzz && !self.pad_used {
++                        android::buzz(ms);
++                    }
++                    self.gamepads.rumble(strong, weak, ms)
++                }
 +                qol::remaster::Request::Textures => {
 +                    let (Some(data_dir), Some(id)) = (self.data_dir.clone(), self.program_id()) else { continue };
 +                    if !self.active.texture_packs {
@@ -11697,7 +13443,8 @@ index 301e984..7244112 100644
 +        }
 +        let dpad = [Button::DPadUp, Button::DPadDown, Button::DPadLeft, Button::DPadRight].into_iter().find(|&button| self.gamepads.holding(button));
 +        let stick = self.gamepads.apply(zakuro_core::services::hid::InputState::default());
-+        let (x, y) = (stick.circle_x, stick.circle_y);
++        let thumb = self.touch_places.as_ref().map_or([0.0; 2], |places| self.touch_pad.stick(places, &self.settings.touch));
++        let (x, y) = if thumb == [0.0; 2] { (stick.circle_x, stick.circle_y) } else { (thumb[0], thumb[1]) };
 +        let pushed = if y.abs() > 0.6 && y.abs() >= x.abs() {
 +            Some(if y > 0.0 { Button::DPadUp } else { Button::DPadDown })
 +        } else if x.abs() > 0.6 {
@@ -11863,8 +13610,17 @@ index 301e984..7244112 100644
 +            (_, Some(Page::Journal(index))) => {
 +                profile.journal.iter().skip(index + 1).take_while(|entry| !entry.1.is_empty()).map(|(title, answer, note)| Row::new(*title, Some((*answer).to_owned()), *note).does(Act::Read)).collect()
 +            }
++            (_, Some(Page::Touch)) => self
++                .settings
++                .touch
++                .rows()
++                .into_iter()
++                .enumerate()
++                .map(|(index, (label, value, note))| Row::new(label, Some(value), note).does(Act::Touch(index)))
++                .collect(),
 +            (Tab::Display, _) => {
 +                let mut rows = self.panel_rows_plain(tab);
++                rows.push(Row::opens("Touch controls", Page::Touch, "The buttons and the circle pad drawn on a touch screen: when they show, how big and how solid."));
 +                rows.push(
 +                    Row::new(
 +                        "3D sharpness",
@@ -12012,6 +13768,10 @@ index 301e984..7244112 100644
 +                choice.step(&mut remaster.options, step);
 +                remaster.options.save();
 +                said = Some(format!("{}: {}", choice.label, choice.shown(&remaster.options)));
++            }
++            Act::Touch(index) => {
++                self.settings.touch.change(index, step);
++                self.settings.save();
 +            }
 +            Act::CheatsOff if step == 0 => {
 +                remaster.cheats_off();
@@ -12299,7 +14059,7 @@ index 301e984..7244112 100644
      /// the file of the running game's cheats
      fn cheats_path(&self) -> Option<PathBuf> {
          let program_id = self.game.as_ref()?.system.title.as_ref()?.program_id();
-@@ -1683,6 +3418,7 @@ impl App {
+@@ -1683,6 +3860,7 @@ impl App {
              .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
              .map(ago);
          let program_id = self.program_id();
@@ -12307,25 +14067,42 @@ index 301e984..7244112 100644
          let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
          let show_fps = self.settings.show_fps;
          let game = self.game.as_ref().map(|game| (game.name.clone(), game.fps, game.system.recompiled.is_some()));
-@@ -1701,6 +3437,7 @@ impl App {
+@@ -1701,6 +3879,8 @@ impl App {
              game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
          });
          let corner = self.overlay_corner.clone().filter(|_| game.is_some());
 +        let pad_panel = &self.pad_panel;
++        let (touch_pad, touch_places) = (&self.touch_pad, &self.touch_places);
          let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);
          let mut actions = Vec::new();
          let overlay = gui.frame(window, |ui| {
-@@ -1725,6 +3462,9 @@ impl App {
+@@ -1711,7 +3891,11 @@ impl App {
+                         menus::corner(ui.ctx(), text);
+                     }
+                 }
+-                None => actions.extend(menus.library(ui, library, settings, jobs, waiting)),
++                None => if cfg!(target_os = "android") {
++                    actions.extend(menus.phone_library(ui, library, settings));
++                } else {
++                    actions.extend(menus.library(ui, library, settings, jobs, waiting));
++                },
+             }
+             let own = program_id.is_some_and(|id| settings.has_own(id));
+             actions.extend(menus.settings(ui.ctx(), settings, own));
+@@ -1725,6 +3909,12 @@ impl App {
              if let Some(request) = &keyboard {
                  actions.extend(menus.keyboard(ui.ctx(), request));
              }
 +            if let Some(shown) = &panel {
 +                pad_panel.draw(ui.ctx(), shown);
 +            }
++            if let Some(places) = touch_places {
++                touch_pad.draw(ui.ctx(), places, &settings.touch);
++            }
              actions.extend(menus.compiler_offer(ui.ctx()));
              menus.message(ui.ctx());
          });
-@@ -1833,6 +3573,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
+@@ -1833,6 +4023,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
  /// keeps the renderer kind referenced even when a backend feature is off
  const _: RendererKind = RendererKind::Software;
  
@@ -12337,7 +14114,7 @@ index 301e984..7244112 100644
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -1848,3 +3593,22 @@ mod tests {
+@@ -1848,3 +4043,22 @@ mod tests {
          assert!(!skips_showing(false, true, true, 0), "paused");
      }
  }
@@ -12361,10 +14138,19 @@ index 301e984..7244112 100644
 +    }
 +}
 diff --git a/crates/zakuro/src/menus.rs b/crates/zakuro/src/menus.rs
-index d3478f8..1153beb 100644
+index d3478f8..8ab2b6b 100644
 --- a/crates/zakuro/src/menus.rs
 +++ b/crates/zakuro/src/menus.rs
-@@ -65,6 +65,11 @@ pub enum Action {
+@@ -57,6 +57,8 @@ pub enum Action {
+     Keyboard(String, usize),
+     /// turn the running game's cheat at this index on or off
+     Cheat(usize, bool),
++    /// take in a game's code recompiled on a computer, on a phone
++    AddCode,
+     /// add a cheat, its name and its code, to the running game
+     AddCheat(String, String),
+     /// read the running game's cheats from their file again
+@@ -65,6 +67,11 @@ pub enum Action {
      CheatsFolder,
  }
  
@@ -12376,7 +14162,7 @@ index d3478f8..1153beb 100644
  #[derive(Default)]
  pub struct Menus {
      /// the menu over a running game
-@@ -84,6 +89,25 @@ pub struct Menus {
+@@ -84,6 +91,27 @@ pub struct Menus {
      pub message: Option<String>,
      /// something to tell the user for a moment, over the game, and since when
      pub toast: Option<(String, std::time::Instant)>,
@@ -12388,6 +14174,8 @@ index d3478f8..1153beb 100644
 +    pub minimap: Option<crate::qol::remaster::MinimapView>,
 +    /// the mini map's icon list (N): which groups show, the zoom and opacity, changed by clicking it
 +    pub minimap_legend: bool,
++    /// the right end of where the map goes by itself, a fraction of the window, left of the touch controls there
++    pub minimap_edge: Option<f32>,
 +    /// mini map options changed in its icon list, for the remaster to keep: its option's key and new value
 +    pub minimap_changes: Vec<(&'static str, i64)>,
 +    /// the mini map's debug readout, when it's on
@@ -12402,7 +14190,102 @@ index d3478f8..1153beb 100644
      /// the slot states get saved to and loaded from, 1 to 9
      pub slot: u8,
      /// the multiplayer window, and the password typed in it
-@@ -414,6 +438,89 @@ impl Menus {
+@@ -383,6 +411,94 @@ impl Menus {
+         actions
+     }
+ 
++    /// the library on a phone: few games and big buttons, the game's and its code's files are picked one at a time
++    pub fn phone_library(&mut self, ui: &mut egui::Ui, library: &Library, settings: &Settings) -> Vec<Action> {
++        let mut actions = Vec::new();
++        if library.changed {
++            self.icons.clear();
++        }
++        let background = self.background.get(ui.ctx(), settings.background.as_deref()).ok().flatten().map(|texture| (texture.id(), texture.size()));
++        egui::CentralPanel::default().show(ui, |ui| {
++            if let Some((texture, size)) = background {
++                let area = ui.clip_rect();
++                let alpha = (settings.background_opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
++                ui.painter().image(texture, area, cover(area.size(), size), Color32::from_white_alpha(alpha));
++            }
++            let big = |text: &str| egui::Button::new(RichText::new(text).size(16.0)).min_size(Vec2::new(120.0, 42.0));
++            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
++                ui.add_space(6.0);
++                ui.horizontal_wrapped(|ui| {
++                    ui.label(RichText::new("Play Sticker Star").size(24.0).strong());
++                    ui.add_space(8.0);
++                    if ui.add(big("Add a game…")).clicked() {
++                        actions.push(Action::ChooseFolder);
++                    }
++                    if ui.add(big("Settings")).clicked() {
++                        self.settings_open = true;
++                    }
++                });
++                ui.add_space(8.0);
++                if library.is_scanning() {
++                    ui.spinner();
++                    return;
++                }
++                if library.games.is_empty() {
++                    ui.label(RichText::new("No game is included: bring your own.").size(17.0).strong());
++                    ui.add_space(4.0);
++                    ui.label(RichText::new("1. Put your own decrypted copy of the game (.3ds, .cci, .cxi or .cia) on this phone.\n2. Press Add a game and pick it. It's copied into the app.\n3. Then add its phone file, made on a computer from the same copy, so it runs at full speed.").size(15.0));
++                    return;
++                }
++                for game in &library.games {
++                    let mut frame = egui::Frame::group(ui.style()).inner_margin(10.0);
++                    if background.is_some() {
++                        frame = frame.fill(ui.visuals().panel_fill.gamma_multiply(0.85));
++                    }
++                    frame.show(ui, |ui| {
++                        ui.set_width(ui.available_width());
++                        ui.horizontal(|ui| {
++                            if let Some(pixels) = &game.icon {
++                                let texture = self.icons.entry(game.path.clone()).or_insert_with(|| {
++                                    let image = egui::ColorImage::from_rgba_unmultiplied([ICON_SIZE, ICON_SIZE], pixels);
++                                    ui.ctx().load_texture(game.path.display().to_string(), image, egui::TextureOptions::LINEAR)
++                                });
++                                ui.add(egui::Image::new(&*texture).fit_to_exact_size(Vec2::splat(ICON_SIZE as f32)));
++                            }
++                            ui.vertical(|ui| {
++                                ui.label(RichText::new(&game.name).strong().size(18.0));
++                                let (text, color) = match &game.problem {
++                                    Some(problem) => (problem.as_str(), Color32::from_rgb(230, 160, 80)),
++                                    None if game.outdated => ("Its phone file is from an older version: make a new one.", Color32::from_rgb(220, 180, 100)),
++                                    None if game.recompiled => ("Ready, at full speed", Color32::from_rgb(110, 200, 120)),
++                                    None => ("Without its phone file it runs very slowly.", Color32::from_rgb(220, 180, 100)),
++                                };
++                                ui.label(RichText::new(text).color(color));
++                            });
++                        });
++                        if game.problem.is_some() {
++                            return;
++                        }
++                        ui.add_space(6.0);
++                        ui.horizontal_wrapped(|ui| {
++                            if ui.add(big("Play").fill(Color32::from_rgb(170, 45, 35))).clicked() {
++                                actions.push(Action::Play(game.path.clone()));
++                            }
++                            if ui.add(big(if game.recompiled { "Change phone file…" } else { "Add phone file…" })).clicked() {
++                                actions.push(Action::AddCode);
++                            }
++                            if ui.add(big("Mods")).clicked() {
++                                actions.push(Action::Mods(game.program_id));
++                            }
++                            if ui.add(big("Game settings")).clicked() {
++                                self.game_settings = Some((game.program_id, game.name.clone()));
++                            }
++                        });
++                    });
++                }
++            });
++        });
++        actions
++    }
++
+     /// what goes over a running game, the menu when it's open and the frame rate when asked for
+     #[allow(clippy::too_many_arguments)]
+     pub fn game(
+@@ -414,6 +530,90 @@ impl Menus {
                  self.toast = None;
              }
          }
@@ -12411,7 +14294,8 @@ index d3478f8..1153beb 100644
 +            if age < CUE_LONG {
 +                // a four-point star on Mario's glove in battle, like the game's own before a hammer's best moment:
 +                // growing till CUE_PEAK, the moment to press, a flash there, then fading
-+                let rect = ctx.content_rect();
++                let mut rect = ctx.content_rect();
++                rect.set_height(rect.height() * zakuro_gpu::area()[3]);
 +                let center = egui::pos2(rect.left() + rect.width() * 0.17, rect.top() + rect.height() * 0.6);
 +                let grow = if age < CUE_PEAK { 0.25 + 0.75 * age / CUE_PEAK } else { 1.0 + 0.35 * (1.0 - (age - CUE_PEAK) / 0.08).max(0.0) };
 +                let fade = ((CUE_LONG - age) / 0.15).clamp(0.0, 1.0);
@@ -12441,7 +14325,7 @@ index d3478f8..1153beb 100644
 +            }
 +        }
 +        if let Some(map) = self.minimap.as_ref().filter(|_| !self.under_panel) {
-+            let changes = draw_minimap(&ctx, map, self.minimap_legend, &mut self.minimap_pictures);
++            let changes = draw_minimap(&ctx, map, self.minimap_legend, self.minimap_edge, &mut self.minimap_pictures);
 +            self.minimap_changes.extend(changes);
 +        }
 +        if !self.enemy_hp.is_empty() && !self.under_panel {
@@ -12492,7 +14376,25 @@ index d3478f8..1153beb 100644
          if fast {
              egui::Area::new(egui::Id::new("fast forward"))
                  .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-8.0, 8.0))
-@@ -730,6 +837,8 @@ impl Menus {
+@@ -436,6 +636,8 @@ impl Menus {
+             return actions;
+         }
+         egui::Window::new("Paused")
++            .vscroll(cfg!(target_os = "android"))
++            .max_height(ctx.content_rect().height() - 60.0)
+             .collapsible(false)
+             .resizable(false)
+             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+@@ -450,7 +652,7 @@ impl Menus {
+                 if wide(ui, "Reset") {
+                     actions.push(Action::Reset);
+                 }
+-                if wide(ui, "Fullscreen") {
++                if !cfg!(target_os = "android") && wide(ui, "Fullscreen") {
+                     actions.push(Action::Fullscreen);
+                 }
+                 ui.add_space(4.0);
+@@ -730,6 +932,8 @@ impl Menus {
                  filter(ui, &mut settings.filter);
                  integer_scale(ui, &mut settings.integer_scale);
                  top_shape(ui, &mut settings.top_shape);
@@ -12501,7 +14403,7 @@ index d3478f8..1153beb 100644
                  stereo_3d(ui, &mut settings.stereo);
                  let stereo = settings.stereo != Stereo3d::Off;
                  ui.add_enabled_ui(stereo, |ui| depth_3d(ui, &mut settings.depth_3d));
-@@ -823,6 +932,23 @@ impl Menus {
+@@ -823,6 +1027,23 @@ impl Menus {
                  }
                  ui.label(RichText::new("Drag with the right mouse button to tilt the console, for games that use the motion sensors.").weak());
  
@@ -12525,7 +14427,7 @@ index d3478f8..1153beb 100644
                  ui.separator();
                  ui.heading("Controller");
                  egui::Grid::new("controller").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
-@@ -1303,3 +1429,513 @@ mod tests {
+@@ -1303,3 +1524,516 @@ mod tests {
          assert_eq!(key_name(KeyCode::Enter), "Enter");
      }
  }
@@ -12649,7 +14551,7 @@ index d3478f8..1153beb 100644
 +fn draw_enemy_hp(ctx: &egui::Context, enemies: &[crate::qol::remaster::EnemyHp]) {
 +    let screen = ctx.content_rect();
 +    // the top screen's height: the window's, or its upper part when the screens are one over the other
-+    let tall = screen.height().min(screen.width() * 0.57);
++    let tall = (screen.height() * zakuro_gpu::area()[3]).min(screen.width() * 0.57);
 +    let scale = (tall / 540.0).clamp(0.65, 2.4);
 +    let (wide, high, gap) = (150.0 * scale, 22.0 * scale, 5.0 * scale);
 +    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("enemy hp")));
@@ -12675,10 +14577,12 @@ index d3478f8..1153beb 100644
 +
 +/// the mini map (the top right corner, or where it's been dragged), and its icon list under it when it's open; the
 +/// options changed by clicking the list or dragging the map
-+fn draw_minimap(ctx: &egui::Context, map: &crate::qol::remaster::MinimapView, legend: bool, pictures: &mut std::collections::HashMap<&'static str, Option<egui::TextureHandle>>) -> Vec<(&'static str, i64)> {
++fn draw_minimap(ctx: &egui::Context, map: &crate::qol::remaster::MinimapView, legend: bool, edge: Option<f32>, pictures: &mut std::collections::HashMap<&'static str, Option<egui::TextureHandle>>) -> Vec<(&'static str, i64)> {
 +    use crate::qol::remaster::MapIcon;
 +    let mut changes = Vec::new();
-+    let rect = ctx.content_rect();
++    let mut rect = ctx.content_rect();
++    // a phone held upright has the touch controls below
++    rect.set_height(rect.height() * zakuro_gpu::area()[3]);
 +    let side = rect.height() * map.size;
 +    // the bounds: the room's floor when it's known, else where Mario's walked and what's in the room
 +    let (mut low, mut high) = (map.mario, map.mario);
@@ -12699,7 +14603,8 @@ index d3478f8..1153beb 100644
 +    let across: [f32; 2] = std::array::from_fn(|axis| (high[axis] - low[axis]).max(300.0));
 +    let shape = if map.floor.is_empty() { 1.0 } else { (across[0] / across[1]).clamp(0.6, 3.2).sqrt() };
 +    let panel = Vec2::new(side * shape, side / shape);
-+    let corner = egui::pos2(rect.right() - panel.x - rect.height() * 0.03, rect.top() + rect.height() * 0.1);
++    let right = edge.map_or(rect.right(), |edge| rect.left() + edge * rect.width());
++    let corner = egui::pos2(right - panel.x - rect.height() * 0.03, rect.top() + rect.height() * 0.1);
 +    let start = map.at.map_or(corner, |[left, top]| egui::pos2(rect.left() + left * rect.width(), rect.top() + top * rect.height()));
 +    // the map is a small area of its own, so it can be dragged (a double-click puts it back in the corner)
 +    let area = egui::Area::new(egui::Id::new("minimap_frame")).fixed_pos(start).order(egui::Order::Foreground).show(ctx, |ui| ui.allocate_response(panel, egui::Sense::click_and_drag()));
@@ -12910,7 +14815,7 @@ index d3478f8..1153beb 100644
 +pub fn minimap_picture(map: &crate::qol::remaster::MinimapView, legend: bool, size: (usize, usize), to: &Path) {
 +    let mut pictures = std::collections::HashMap::new();
 +    picture(size, to, |ctx| {
-+        draw_minimap(ctx, map, legend, &mut pictures);
++        draw_minimap(ctx, map, legend, None, &mut pictures);
 +    });
 +}
 +
@@ -13041,10 +14946,10 @@ index d3478f8..1153beb 100644
 +}
 diff --git a/crates/zakuro/src/pad_panel.rs b/crates/zakuro/src/pad_panel.rs
 new file mode 100644
-index 0000000..297436f
+index 0000000..59df7e9
 --- /dev/null
 +++ b/crates/zakuro/src/pad_panel.rs
-@@ -0,0 +1,736 @@
+@@ -0,0 +1,846 @@
 +//! the controller's own menu over the game, the left stick clicked opens it during gameplay:
 +//! a Cheats tab, codes tested on this game, and a Debug tab of test spots to save and go back to,
 +//! LB and RB go from one tab to the other, the d-pad moves, A picks, B or X closes
@@ -13369,6 +15274,8 @@ index 0000000..297436f
 +    Achievements,
 +    /// one of the journal's headings
 +    Journal(usize),
++    /// the buttons drawn on a touch screen
++    Touch,
 +}
 +
 +/// what a row does when it's picked, for a game w/ a remaster (the others' rows go by their place in the tab)
@@ -13402,6 +15309,28 @@ index 0000000..297436f
 +    SaveSlot,
 +    LoadSlot(u8),
 +    LoadAutosave,
++    /// a setting of the touch controls
++    Touch(usize),
++}
++
++/// what a finger can tap in the menu
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Tap {
++    Row(usize),
++    /// a row's value, down or up
++    Step(usize, i32),
++    Tab(Tab),
++    /// to the page this one was opened from, or out of the menu
++    Back,
++    Close,
++    /// the question's answers, and its count
++    Yes,
++    No,
++    More(i32),
++    /// anywhere else in it
++    Nothing,
++    /// next to it
++    Outside,
 +}
 +
 +/// a question before something's done that can't be taken back, or that's given: A does it, B doesn't
@@ -13442,7 +15371,7 @@ index 0000000..297436f
 +        self.value.is_some()
 +            && matches!(
 +                self.act,
-+                Act::Place | Act::Style | Act::Option(_) | Act::Cheat(_) | Act::FileCheat(_) | Act::GameSpeed | Act::FastText | Act::Textures | Act::FileMods | Act::Resolution | Act::SaveSlot
++                Act::Place | Act::Style | Act::Option(_) | Act::Cheat(_) | Act::FileCheat(_) | Act::GameSpeed | Act::FastText | Act::Textures | Act::FileMods | Act::Resolution | Act::SaveSlot | Act::Touch(_)
 +            )
 +    }
 +}
@@ -13465,8 +15394,14 @@ index 0000000..297436f
 +    /// the pages opened in this tab, each w/ its name and the row to go back to
 +    pub pages: Vec<(Page, String, usize)>,
 +    pub confirm: Option<Confirm>,
++    /// is it fingers using it, which get bigger rows and things to tap instead of buttons' names
++    pub touch: bool,
++    /// how far a finger dragged the list since it was drawn last
++    pub dragged: std::cell::Cell<f32>,
 +    /// the direction held down, when it was first, and when it next counts as another press
 +    held: Option<(Button, std::time::Instant)>,
++    /// where everything was drawn last, for fingers
++    spots: std::cell::RefCell<Vec<(egui::Rect, Tap)>>,
 +}
 +
 +/// what the menu shows, taken from the app each frame: each tab's rows, and where the game is
@@ -13486,6 +15421,21 @@ index 0000000..297436f
 +        self.row = 0;
 +        self.pages.clear();
 +        self.confirm = None;
++    }
++
++    /// how high a row is
++    fn row_height(&self) -> f32 {
++        if self.touch { 34.0 } else { 24.0 }
++    }
++
++    /// what's at a point, as drawn last, a question's answers before what's behind it
++    pub fn tap(&self, at: egui::Pos2) -> Tap {
++        self.spots.borrow().iter().rev().find(|(rect, _)| rect.contains(at)).map_or(Tap::Outside, |(_, tap)| *tap)
++    }
++
++    /// a tab tapped
++    pub fn open_tab(&mut self, tab: Tab) {
++        self.turn(tab);
 +    }
 +
 +    /// the page open in the tab, none on its first one
@@ -13577,6 +15527,8 @@ index 0000000..297436f
 +    /// draws it over the game, in the middle
 +    pub fn draw(&self, ctx: &egui::Context, shown: &Shown) {
 +        use egui::{Align, Color32, Layout, RichText, Vec2};
++        let mut spots = self.spots.borrow_mut();
++        spots.clear();
 +        if !self.open {
 +            return;
 +        }
@@ -13591,9 +15543,14 @@ index 0000000..297436f
 +        };
 +        let screen = ctx.content_rect();
 +        // the same size on every page, so nothing jumps about; smaller on a small window
-+        let wide = (screen.width() - 60.0).clamp(320.0, 620.0);
-+        let list = (screen.height() - 300.0).clamp(120.0, 330.0);
-+        egui::Area::new(egui::Id::new("pad panel")).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).interactable(false).show(ctx, |ui| {
++        let (touch, tall) = (self.touch, self.row_height());
++        let beside = if touch { 48.0 } else { 60.0 };
++        let wide = (screen.width() - beside).clamp(if touch { 240.0 } else { 320.0 }, 620.0);
++        // a phone on its side has little height, the note gives some up
++        let note = if touch && screen.height() < 500.0 { 36.0 } else { 66.0 };
++        let list = if touch { (screen.height() - 224.0 - note).clamp(70.0, 480.0) } else { (screen.height() - 300.0).clamp(120.0, 330.0) };
++        let mut inside = Vec::new();
++        let panel = egui::Area::new(egui::Id::new("pad panel")).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).interactable(false).show(ctx, |ui| {
 +            let frame = if paper {
 +                egui::Frame::popup(ui.style())
 +                    .fill(Color32::from_rgb(246, 233, 196))
@@ -13608,23 +15565,44 @@ index 0000000..297436f
 +                    ui.visuals_mut().override_text_color = Some(ink);
 +                }
 +                ui.set_width(wide);
-+                if let Some(title) = &shown.title {
++                if touch {
++                    ui.horizontal(|ui| {
++                        let close = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
++                            let close = ui.label(RichText::new("X").size(22.0).strong().color(accent)).rect;
++                            let title = shown.title.as_deref().unwrap_or("Menu");
++                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(title).size(18.0).strong().color(accent)).truncate()));
++                            close
++                        });
++                        inside.push((close.inner.expand(16.0), Tap::Close));
++                    });
++                } else if let Some(title) = &shown.title {
 +                    ui.label(RichText::new(title).size(20.0).strong().color(accent));
 +                }
-+                ui.horizontal(|ui| {
-+                    ui.spacing_mut().item_spacing.x = 10.0;
-+                    ui.label(RichText::new("LB").color(soft));
++                ui.horizontal_wrapped(|ui| {
++                    ui.spacing_mut().item_spacing = Vec2::new(if touch { 16.0 } else { 10.0 }, if touch { 12.0 } else { 4.0 });
++                    if !touch {
++                        ui.label(RichText::new("LB").color(soft));
++                    }
 +                    for &tab in &shown.tabs {
 +                        let text = RichText::new(tab.name()).size(17.0);
-+                        ui.label(if tab == self.tab { text.strong().color(accent).underline() } else { text.color(soft) });
++                        let response = ui.label(if tab == self.tab { text.strong().color(accent).underline() } else { text.color(soft) });
++                        inside.push((response.rect.expand2(Vec2::new(5.0, 8.0)), Tap::Tab(tab)));
 +                    }
-+                    ui.label(RichText::new("RB").color(soft));
++                    if !touch {
++                        ui.label(RichText::new("RB").color(soft));
++                    }
 +                });
 +                ui.separator();
 +                // where this page is, when it's inside another
 +                if !self.pages.is_empty() {
 +                    let names: Vec<&str> = std::iter::once(self.tab.name()).chain(self.pages.iter().map(|(_, name, _)| name.as_str())).collect();
-+                    ui.label(RichText::new(names.join("  >  ")).size(14.0).strong().color(soft));
++                    let names = names.join("  >  ");
++                    if touch {
++                        let back = ui.add(egui::Label::new(RichText::new(format!("<  Back    {names}")).size(16.0).strong().color(accent)).truncate());
++                        inside.push((back.rect.expand2(Vec2::new(8.0, 10.0)), Tap::Back));
++                    } else {
++                        ui.label(RichText::new(names).size(14.0).strong().color(soft));
++                    }
 +                }
 +                if shown.rows.is_empty() {
 +                    ui.label("Nothing here yet.");
@@ -13633,22 +15611,44 @@ index 0000000..297436f
 +                // each page keeps its own place in the list
 +                egui::ScrollArea::vertical().id_salt((self.tab.name(), self.pages.len(), self.pages.last().map(|page| page.1.clone()))).max_height(list).min_scrolled_height(list).auto_shrink([false, false]).show(ui, |ui| {
 +                    ui.spacing_mut().item_spacing.y = 1.0;
++                    if touch {
++                        ui.scroll_with_delta_animation(Vec2::new(0.0, self.dragged.take()), egui::style::ScrollAnimation::none());
++                    }
 +                    for (index, row) in shown.rows.iter().enumerate() {
 +                        let selected = index == picked;
-+                        let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), egui::Sense::hover());
++                        let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), tall), egui::Sense::hover());
++                        let shown = rect.intersect(ui.clip_rect());
++                        if shown.height() > 6.0 {
++                            inside.push((shown, Tap::Row(index)));
++                        }
 +                        if selected {
 +                            ui.painter().rect_filled(rect, 5.0, stripe);
-+                            response.scroll_to_me(None);
++                            if !touch {
++                                response.scroll_to_me(None);
++                            }
 +                        }
 +                        let color = if selected { accent } else if paper { ink } else { Color32::from_gray(220) };
 +                        let mut line = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(8.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
 +                        let value = match (&row.value, row.act) {
 +                            (_, Act::Open(_)) => Some(">".to_owned()),
-+                            (Some(value), _) if selected && row.changes() => Some(format!("<  {value}  >")),
++                            (Some(value), _) if (selected || touch) && row.changes() => Some(format!("<  {value}  >")),
 +                            (value, _) => value.clone(),
 +                        };
 +                        if let Some(value) = value {
-+                            line.label(RichText::new(value).size(15.0).color(color));
++                            // a long one leaves room for what it's the value of
++                            let text = egui::Label::new(RichText::new(value).size(15.0).color(color)).truncate();
++                            let most = line.available_width() * 0.62;
++                            let there = line.scope(|ui| {
++                                ui.set_max_width(most);
++                                ui.add(text).rect
++                            }).inner;
++                            if touch && row.changes() {
++                                // its arrows, each w/ half of it and some room around
++                                let (top, bottom) = (rect.top().max(shown.top()), rect.bottom().min(shown.bottom()));
++                                let half = |from: f32, to: f32| egui::Rect::from_min_max(egui::pos2(from, top), egui::pos2(to, bottom));
++                                inside.push((half(there.left() - 14.0, there.center().x), Tap::Step(index, -1)));
++                                inside.push((half(there.center().x, rect.right()), Tap::Step(index, 1)));
++                            }
 +                        }
 +                        line.with_layout(Layout::left_to_right(Align::Center), |ui| {
 +                            let label = RichText::new(&row.label).size(16.0).color(color);
@@ -13660,17 +15660,22 @@ index 0000000..297436f
 +                // the picked row's note, always in the same place
 +                egui::Frame::new().fill(note_back).corner_radius(6.0).inner_margin(8.0).show(ui, |ui| {
 +                    ui.set_width(ui.available_width());
-+                    ui.set_height(66.0);
++                    ui.set_height(note);
 +                    ui.label(RichText::new(shown.rows.get(picked).map_or("", |row| row.note.as_str())).size(13.5));
 +                });
 +                ui.add_space(2.0);
 +                ui.label(RichText::new(shown.said.clone().unwrap_or_else(|| format!("Now: {}", shown.place))).size(13.0).color(if shown.said.is_some() { accent } else { soft }));
 +                let back = if self.pages.is_empty() { "close" } else { "back" };
++                if touch {
++                    return;
++                }
 +                ui.label(RichText::new(format!("D-pad or stick: move    Left / right: change    A: pick    B: {back}    LB / RB: tabs    (keys: arrows, Enter, Esc, Q / E)")).size(11.5).color(soft));
 +            });
 +        });
++        spots.push((panel.response.rect, Tap::Nothing));
++        spots.append(&mut inside);
 +        let Some(confirm) = &self.confirm else { return };
-+        egui::Area::new(egui::Id::new("pad panel question")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).interactable(false).show(ctx, |ui| {
++        let question = egui::Area::new(egui::Id::new("pad panel question")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).interactable(false).show(ctx, |ui| {
 +            egui::Frame::popup(ui.style())
 +                .fill(if paper { Color32::from_rgb(255, 250, 235) } else { Color32::from_gray(30) })
 +                .stroke(egui::Stroke::new(3.0, accent))
@@ -13681,19 +15686,29 @@ index 0000000..297436f
 +                    if paper {
 +                        ui.visuals_mut().override_text_color = Some(ink);
 +                    }
-+                    ui.set_width(wide * 0.62);
++                    ui.set_width(if touch { wide * 0.8 } else { wide * 0.62 });
 +                    ui.vertical_centered(|ui| {
 +                        ui.label(RichText::new(&confirm.question).size(18.0).strong().color(if paper { ink } else { Color32::WHITE }));
 +                        if confirm.most > 1 {
 +                            ui.add_space(6.0);
 +                            ui.label(RichText::new(format!("<   {}   >", confirm.count)).size(22.0).strong().color(accent));
-+                            ui.label(RichText::new("left / right: how many").size(12.0).color(soft));
++                            ui.label(RichText::new(if touch { "tap the arrows: how many" } else { "left / right: how many" }).size(12.0).color(soft));
 +                        }
 +                        ui.add_space(8.0);
-+                        ui.label(RichText::new("A: yes          B: no").size(16.0).strong().color(accent));
++                        ui.label(RichText::new(if touch { "Yes               No" } else { "A: yes          B: no" }).size(16.0).strong().color(accent));
 +                    });
 +                });
 +        });
++        // a finger answers it on its halves, and changes the count on its upper ones
++        let rect = question.response.rect;
++        let (across, down) = (rect.center().x, rect.center().y + rect.height() * 0.08);
++        spots.push((egui::Rect::EVERYTHING, Tap::Nothing));
++        spots.push((egui::Rect::from_min_max(egui::pos2(rect.left(), down), egui::pos2(across, rect.bottom())), Tap::Yes));
++        spots.push((egui::Rect::from_min_max(egui::pos2(across, down), rect.max), Tap::No));
++        if confirm.most > 1 {
++            spots.push((egui::Rect::from_min_max(rect.min, egui::pos2(across, down)), Tap::More(-1)));
++            spots.push((egui::Rect::from_min_max(egui::pos2(across, rect.top()), egui::pos2(rect.right(), down)), Tap::More(1)));
++        }
 +    }
 +}
 +
@@ -13781,6 +15796,52 @@ index 0000000..297436f
 +        }
 +    }
 +}
+diff --git a/crates/zakuro/src/present.rs b/crates/zakuro/src/present.rs
+index 9f021d9..b96fae9 100644
+--- a/crates/zakuro/src/present.rs
++++ b/crates/zakuro/src/present.rs
+@@ -73,6 +73,26 @@ impl Backend {
+         }
+     }
+ 
++    /// the window's surface is going away (an Android app left): true when the backend can do w/o one till resume
++    pub fn suspend(&mut self) -> bool {
++        match self {
++            Backend::Vulkan(presenter) => {
++                presenter.suspend();
++                true
++            }
++            _ => false,
++        }
++    }
++
++    /// the window has a surface again
++    pub fn resume(&mut self, window: &Window) -> Result<(), PresentError> {
++        let size = window.inner_size();
++        match self {
++            Backend::Vulkan(presenter) => presenter.resume(window, (size.width.max(1), size.height.max(1))),
++            _ => Ok(()),
++        }
++    }
++
+     /// does showing a frame wait for the display, the OpenGL swap waits for vblank
+     pub fn waits_for_display(&self) -> bool {
+         match self {
+diff --git a/crates/zakuro/src/pro_controller.rs b/crates/zakuro/src/pro_controller.rs
+index 76f13aa..a1e244a 100644
+--- a/crates/zakuro/src/pro_controller.rs
++++ b/crates/zakuro/src/pro_controller.rs
+@@ -132,6 +132,10 @@ impl Controllers {
+                 return latest.values().filter(|(_, at)| at.elapsed() < fresh).map(|(report, _)| report.clone()).collect();
+             }
+         }
++        // gilrs doesn't know Android, the activity tells about the controllers there
++        #[cfg(target_os = "android")]
++        return vec![crate::android::pad()];
++        #[cfg(not(target_os = "android"))]
+         Vec::new()
+     }
+ }
 diff --git a/crates/zakuro/src/qol/achievements.rs b/crates/zakuro/src/qol/achievements.rs
 new file mode 100644
 index 0000000..36d2211
@@ -15162,10 +17223,10 @@ index 0000000..1c963e8
 +    }
 +}
 diff --git a/crates/zakuro/src/recompile.rs b/crates/zakuro/src/recompile.rs
-index 6d8b6b7..6fcfcb9 100644
+index 6d8b6b7..5a8fabf 100644
 --- a/crates/zakuro/src/recompile.rs
 +++ b/crates/zakuro/src/recompile.rs
-@@ -150,6 +150,66 @@ impl Job {
+@@ -150,6 +150,115 @@ impl Job {
      }
  }
  
@@ -15178,7 +17239,7 @@ index 6d8b6b7..6fcfcb9 100644
 +    // what it's built from, kept beside the library: the same again needs no new build (RecompLauncher runs this after every release)
 +    let size = |path: &Path| std::fs::metadata(path).map_or(0, |meta| meta.len());
 +    let from = format!("zakuro {}|game {}|update {}", env!("CARGO_PKG_VERSION"), size(rom), update.as_deref().map_or(0, size));
-+    let installed = std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("3dsrecomp").join(format!("{program_id:016X}.dll")));
++    let installed = zakuro_core::recompiled::place(program_id);
 +    let stamp = installed.as_ref().map(|dll| dll.with_extension("built-with"));
 +    if let (Some(dll), Some(stamp)) = (&installed, &stamp) {
 +        if dll.exists() && std::fs::read_to_string(stamp).is_ok_and(|was| was == from) {
@@ -15191,34 +17252,10 @@ index 6d8b6b7..6fcfcb9 100644
 +    println!("progress 0 Getting ready to build");
 +    let compiler = match recomp3ds::compile::check(None) {
 +        Ok(compiler) => compiler,
-+        Err(error) => {
-+            // Zig in Zakuro's tools folder, the one its window offers, downloaded only when asked (--download-compiler)
-+            let tools = crate::zig::tools_dir(None).ok_or_else(|| error.to_string())?;
-+            match crate::zig::installed(&tools) {
-+                Some(compiler) => compiler,
-+                None if download_compiler => {
-+                    let arrived = |fraction: f32| println!("progress {:.3} Downloading the Zig compiler", fraction * 0.05);
-+                    crate::zig::download(&tools, &arrived, &AtomicBool::new(false))?
-+                }
-+                None => return Err(format!("{error}, or add --download-compiler to download Zig")),
-+            }
-+        }
++        Err(error) => zig(download_compiler).map_err(|why| format!("{error}, {why}"))?,
 +    };
 +    println!("progress 0.05 Turning the game's code into C");
-+    let events = |event: Event| {
-+        if let Event::Compiled { done, total } = event {
-+            if done % 50 == 0 || done == total {
-+                println!("compiled {done}/{total}");
-+                let fraction = Stage::Compiling { done, total }.fraction();
-+                println!("progress {fraction:.3} Compiling the game's code ({done} of {total})");
-+            }
-+        } else {
-+            if matches!(event, Event::Built { .. }) {
-+                println!("progress 0.95 Linking");
-+            }
-+            println!("{event:?}");
-+        }
-+    };
++    let events = said;
 +    let stop = AtomicBool::new(false);
 +    let path = recompile(rom, update.as_deref(), program_id, "game", None, compiler, &stop, &events)?;
 +    println!("installed {}", path.display());
@@ -15229,14 +17266,159 @@ index 6d8b6b7..6fcfcb9 100644
 +    Ok(())
 +}
 +
++/// Zig in Zakuro's tools folder, the one its window offers, downloaded only when asked (--download-compiler)
++fn zig(download: bool) -> Result<Compiler, String> {
++    let tools = crate::zig::tools_dir(crate::default_data_dir().as_deref()).ok_or("there's no folder to keep Zig in")?;
++    match crate::zig::installed(&tools) {
++        Some(compiler) => Ok(compiler),
++        None if download => {
++            let arrived = |fraction: f32| println!("progress {:.3} Downloading the Zig compiler", fraction * 0.05);
++            crate::zig::download(&tools, &arrived, &AtomicBool::new(false))
++        }
++        None => Err("add --download-compiler to download Zig".to_owned()),
++    }
++}
++
++/// the build's steps on the command line, the progress lines are what a launcher reads
++fn said(event: Event) {
++    if let Event::Compiled { done, total } = event {
++        if done % 50 == 0 || done == total {
++            println!("compiled {done}/{total}");
++            let fraction = Stage::Compiling { done, total }.fraction();
++            println!("progress {fraction:.3} Compiling the game's code ({done} of {total})");
++        }
++    } else {
++        if matches!(event, Event::Built { .. }) {
++            println!("progress 0.95 Linking");
++        }
++        println!("{event:?}");
++    }
++}
++
++/// recompiles the game at rom for an Android phone, into a library in folder the app there takes in
++/// it's Zig that makes it, or the compiler ZAKURO_ANDROID_CC names w/ its arguments, the NDK's clang say
++pub fn for_android(rom: &Path, folder: &Path, download_compiler: bool) -> Result<(), String> {
++    let program_id = zakuro_fs::Title::load(rom).map_err(|error| error.to_string())?.program_id();
++    let update = crate::library::addons_beside(rom).and_then(|(update, _, _)| update).map(|update| update.path);
++    println!("recompiling {program_id:016X} for Android, update: {update:?}");
++    println!("progress 0 Getting ready to build");
++    let compiler = match std::env::var("ZAKURO_ANDROID_CC").ok().filter(|named| !named.is_empty()) {
++        Some(named) => {
++            let words: Vec<&str> = named.split_whitespace().collect();
++            Compiler::new(words[0], &words[1..])
++        }
++        None => crate::zig::for_android(zig(download_compiler)?),
++    };
++    println!("progress 0.05 Turning the game's code into C");
++    std::fs::create_dir_all(folder).map_err(|error| format!("{} can't be made: {error}", folder.display()))?;
++    let work = folder.join("phone file being made");
++    let made = build_into(rom, update.as_deref(), program_id, &work, compiler);
++    // the C is the game's own code and big, none of it stays
++    let result = made.and_then(|library| {
++        let to = folder.join(format!("{program_id:016X}.so"));
++        let _ = std::fs::remove_file(&to);
++        std::fs::rename(&library, &to).map_err(|error| format!("{} can't be written: {error}", to.display()))?;
++        Ok(to)
++    });
++    let _ = std::fs::remove_dir_all(&work);
++    println!("installed {}", result?.display());
++    println!("progress 1 Done");
++    Ok(())
++}
++
++/// builds the library in a folder of its own, leaving the one this computer uses alone
++fn build_into(rom: &Path, update: Option<&Path>, program_id: u64, work: &Path, compiler: Compiler) -> Result<PathBuf, String> {
++    let _ = std::fs::remove_dir_all(work);
++    std::fs::create_dir_all(work).map_err(|error| format!("{} can't be made: {error}", work.display()))?;
++    let changes = Changes::read(rom, update, program_id, None);
++    let files = |path: &str| changes.as_ref()?.module(path);
++    let mut options = build::Options { dir: Some(work), compiler: Some(compiler), background: true, ..build::Options::default() };
++    if let Some(changes) = &changes {
++        options.mods = recomp3ds::Mods { code: changes.code.as_deref(), exheader: changes.exheader.as_deref(), romfs: Some(&files) };
++    }
++    build::build(rom, &options, &said)
++}
++
  /// recompiles the game at rom, its code and its modules the way its update and its mods in data_dir leave them when they change any
  #[allow(clippy::too_many_arguments)]
  fn recompile(
+@@ -383,6 +492,42 @@ mod tests {
+         std::fs::remove_file(rom).unwrap();
+     }
+ 
++    /// a made-up game's phone file is an arm64 library that asks nothing of the phone, made w/ Zig like a player's
++    /// not run by itself since it downloads Zig: cargo test -- --ignored phone_file
++    #[test]
++    #[ignore = "downloads Zig"]
++    fn a_phone_file_needs_nothing_from_the_phone() {
++        // mov r0, #5; add r1, r0, r0; ldr r2, [r1]; udiv-free math and a float or two; bx lr
++        let words = [0xE3A0_0005u32, 0xE080_1000, 0xE591_2000, 0xE093_4005, 0xEE00_0A10, 0xEEB8_0AC0, 0xEE30_0A00, 0xE12F_FF1E];
++        let mut code: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
++        code.resize(0x1000, 0);
++        let rom = rom("phone-file", &code, &[]);
++        let folder = rom.parent().unwrap().join("phone");
++        for_android(&rom, &folder, true).unwrap();
++        let made = std::fs::read_dir(&folder).unwrap().flatten().map(|entry| entry.path()).find(|path| path.extension().is_some_and(|end| end == "so")).unwrap();
++        println!("made {}", made.display());
++        let bytes = std::fs::read(&made).unwrap();
++        let half = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
++        let long = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
++        assert_eq!(&bytes[..5], b"\x7fELF\x02");
++        // a shared library for arm64
++        assert_eq!((half(16), half(18)), (3, 183));
++        // its sections' dynamic symbols all have a place of their own, and no other library is asked for
++        let (table, each, count) = (long(40), usize::from(half(58)), usize::from(half(60)));
++        let sections: Vec<(u32, usize, usize)> = (0..count)
++            .map(|i| table + i * each)
++            .map(|at| (u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()), long(at + 24), long(at + 32)))
++            .collect();
++        const DYNAMIC: u32 = 6;
++        const SYMBOLS: u32 = 11;
++        let (_, at, size) = *sections.iter().find(|section| section.0 == SYMBOLS).unwrap();
++        let missing = (1..size / 24).filter(|i| half(at + i * 24 + 6) == 0).count();
++        assert_eq!(missing, 0, "it asks for functions");
++        let (_, at, size) = *sections.iter().find(|section| section.0 == DYNAMIC).unwrap();
++        let needed = (0..size / 16).filter(|i| long(at + i * 16) == 1).count();
++        assert_eq!(needed, 0, "it asks for libraries");
++    }
++
+     #[test]
+     fn modules_are_cro_files_and_static_crs() {
+         assert!(is_module("cro/Battle.cro") && is_module("Battle.CRO") && is_module("static.crs"));
 diff --git a/crates/zakuro/src/settings.rs b/crates/zakuro/src/settings.rs
-index 5f8d429..d297685 100644
+index 5f8d429..2c22ec0 100644
 --- a/crates/zakuro/src/settings.rs
 +++ b/crates/zakuro/src/settings.rs
-@@ -502,6 +502,8 @@ pub struct GameSettings {
+@@ -26,10 +26,11 @@ pub enum Screens {
+     TopOnly,
+     BottomOnly,
+     LargeTop,
++    TallTop,
+ }
+ 
+ impl Screens {
+-    pub const ALL: [Screens; 5] = [Screens::Stacked, Screens::SideBySide, Screens::LargeTop, Screens::TopOnly, Screens::BottomOnly];
++    pub const ALL: [Screens; 6] = [Screens::Stacked, Screens::TallTop, Screens::SideBySide, Screens::LargeTop, Screens::TopOnly, Screens::BottomOnly];
+ 
+     pub fn name(self) -> &'static str {
+         match self {
+@@ -38,6 +39,7 @@ impl Screens {
+             Screens::TopOnly => "Top screen only",
+             Screens::BottomOnly => "Bottom screen only",
+             Screens::LargeTop => "Big top screen, small bottom one",
++            Screens::TallTop => "Big top screen, smaller bottom one under it",
+         }
+     }
+ 
+@@ -48,6 +50,7 @@ impl Screens {
+             Screens::TopOnly => ScreenLayout::TopOnly,
+             Screens::BottomOnly => ScreenLayout::BottomOnly,
+             Screens::LargeTop => ScreenLayout::LargeTop,
++            Screens::TallTop => ScreenLayout::TallTop,
+         }
+     }
+ 
+@@ -502,6 +505,8 @@ pub struct GameSettings {
      pub hardware_rasterizer: Option<bool>,
      pub resolution: Option<u32>,
      pub texture_packs: Option<bool>,
@@ -15245,7 +17427,7 @@ index 5f8d429..d297685 100644
      pub frame_interpolation: Option<bool>,
      pub scale: Option<u32>,
      #[serde(deserialize_with = "or_default")]
-@@ -519,6 +521,8 @@ pub struct GameSettings {
+@@ -519,6 +524,8 @@ pub struct GameSettings {
      #[serde(deserialize_with = "or_default")]
      pub language: Option<Language>,
      pub recompiled: Option<bool>,
@@ -15254,7 +17436,7 @@ index 5f8d429..d297685 100644
  }
  
  #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-@@ -537,6 +541,9 @@ pub struct Settings {
+@@ -537,6 +544,9 @@ pub struct Settings {
      pub resolution: u32,
      /// draw the texture packs put in games' mods folders
      pub texture_packs: bool,
@@ -15264,7 +17446,7 @@ index 5f8d429..d297685 100644
      /// draw a picture in between each two of a game at 30 fps
      pub frame_interpolation: bool,
      /// run a game's recompiled code when it has some, instead of interpreting everything
-@@ -583,6 +590,22 @@ pub struct Settings {
+@@ -583,6 +593,24 @@ pub struct Settings {
      /// what the console's mic hears
      #[serde(deserialize_with = "or_default")]
      pub microphone: MicrophoneSource,
@@ -15284,10 +17466,12 @@ index 5f8d429..d297685 100644
 +    pub widescreen_3d: bool,
 +    /// the screens arranged by what the game shows, see smart_layout, meant to be turned on for a game
 +    pub smart_layout: bool,
++    /// the buttons drawn on a touch screen
++    pub touch: crate::touch_pad::TouchSettings,
      /// the name the player goes by in rooms, the console's own too
      pub nickname: String,
      /// the number that tells this console apart over local wireless, made once
-@@ -602,6 +625,7 @@ impl Default for Settings {
+@@ -602,6 +630,7 @@ impl Default for Settings {
              hardware_rasterizer: true,
              resolution: 3,
              texture_packs: true,
@@ -15295,7 +17479,7 @@ index 5f8d429..d297685 100644
              frame_interpolation: false,
              recompiled: true,
              scale: 2,
-@@ -625,6 +649,15 @@ impl Default for Settings {
+@@ -625,6 +654,16 @@ impl Default for Settings {
              camera: CameraSource::Webcam,
              camera_picture: None,
              microphone: MicrophoneSource::Nothing,
@@ -15308,10 +17492,11 @@ index 5f8d429..d297685 100644
 +            invert_gyro_y: false,
 +            widescreen_3d: true,
 +            smart_layout: false,
++            touch: crate::touch_pad::TouchSettings::default(),
              nickname: String::new(),
              console_id: 0,
              room_address: String::new(),
-@@ -651,6 +684,7 @@ impl GameSettings {
+@@ -651,6 +690,7 @@ impl GameSettings {
          settings.hardware_rasterizer = self.hardware_rasterizer.unwrap_or(settings.hardware_rasterizer);
          settings.resolution = self.resolution.unwrap_or(settings.resolution);
          settings.texture_packs = self.texture_packs.unwrap_or(settings.texture_packs);
@@ -15319,7 +17504,7 @@ index 5f8d429..d297685 100644
          settings.frame_interpolation = self.frame_interpolation.unwrap_or(settings.frame_interpolation);
          settings.scale = self.scale.unwrap_or(settings.scale);
          settings.layout = self.layout.unwrap_or(settings.layout);
-@@ -662,6 +696,7 @@ impl GameSettings {
+@@ -662,6 +702,7 @@ impl GameSettings {
          settings.depth_3d = self.depth_3d.unwrap_or(settings.depth_3d);
          settings.language = self.language.unwrap_or(settings.language);
          settings.recompiled = self.recompiled.unwrap_or(settings.recompiled);
@@ -15574,3 +17759,530 @@ index 0000000..b7e4817
 +        assert!(smart.update(alone).is_some());
 +    }
 +}
+diff --git a/crates/zakuro/src/touch_pad.rs b/crates/zakuro/src/touch_pad.rs
+new file mode 100644
+index 0000000..59789f9
+--- /dev/null
++++ b/crates/zakuro/src/touch_pad.rs
+@@ -0,0 +1,501 @@
++//! the buttons and the circle pad drawn on a touch screen, for a phone or a tablet
++//! they go beside the console's screens (or under them, on a phone held upright), so a finger on the bottom screen still
++//! touches the bottom screen: each finger belongs to what it came down on till it's lifted
++
++use serde::{Deserialize, Serialize};
++use winit::event::TouchPhase;
++use zakuro_core::services::hid::PadState;
++use zakuro_gpu::Viewport;
++
++/// when they show
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
++#[serde(rename_all = "snake_case")]
++pub enum Show {
++    /// on a phone or a tablet, till a controller's used, a touch brings them back
++    #[default]
++    Auto,
++    On,
++    Off,
++}
++
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++#[serde(default)]
++pub struct TouchSettings {
++    pub show: Show,
++    /// the circle pad comes to where the thumb lands, instead of staying put
++    pub floating: bool,
++    /// the rest in percent: of their own size, of solid, and of the circle pad's reach
++    pub size: u32,
++    pub opacity: u32,
++    pub radius: u32,
++    pub deadzone: u32,
++    /// a short buzz at each press
++    pub buzz: bool,
++}
++
++impl Default for TouchSettings {
++    fn default() -> Self {
++        TouchSettings { show: Show::Auto, floating: true, size: 100, opacity: 45, radius: 100, deadzone: 12, buzz: true }
++    }
++}
++
++impl TouchSettings {
++    /// the rows of their page in the menu: what it is, its value and a word on it
++    pub fn rows(&self) -> Vec<(&'static str, String, &'static str)> {
++        let on = |yes: bool| if yes { "On" } else { "Off" }.to_owned();
++        let show = match self.show {
++            Show::Auto => "Auto",
++            Show::On => "On",
++            Show::Off => "Off",
++        };
++        vec![
++            ("Touch controls", show.to_owned(), "Auto shows them on phones and tablets and hides them while a controller's used. With them off, the phone's Back button still opens the menu."),
++            ("Circle pad", if self.floating { "Floating" } else { "Fixed" }.to_owned(), "Floating: it comes to where your thumb lands on the left side. Fixed: it stays in its place."),
++            ("Size", format!("{}%", self.size), "How big the buttons and the circle pad are. They shrink by themselves where they'd cover the bottom screen."),
++            ("Opacity", format!("{}%", self.opacity), "How solid they look. Pressed ones always light up."),
++            ("Circle pad reach", format!("{}%", self.radius), "How far your thumb goes for a full push. Lower is more sensitive."),
++            ("Circle pad dead zone", format!("{}%", self.deadzone), "How far your thumb goes before Mario moves at all."),
++            ("Buzz when pressed", on(self.buzz), "A short vibration at each press, on phones that can."),
++        ]
++    }
++
++    /// the row at index changed by step, 0 being a press on it
++    pub fn change(&mut self, index: usize, step: i32) {
++        let up = step >= 0;
++        let turn = |value: &mut u32, by: u32, low: u32, high: u32| {
++            *value = match (up, *value) {
++                (true, value) if value + by > high => if step == 0 { low } else { high },
++                (true, value) => value + by,
++                (false, value) => value.saturating_sub(by).max(low),
++            };
++        };
++        match index {
++            0 => {
++                self.show = match (self.show, up) {
++                    (Show::Auto, true) | (Show::Off, false) => Show::On,
++                    (Show::On, true) | (Show::Auto, false) => Show::Off,
++                    _ => Show::Auto,
++                }
++            }
++            1 => self.floating = !self.floating,
++            2 => turn(&mut self.size, 10, 60, 150),
++            3 => turn(&mut self.opacity, 5, 10, 100),
++            4 => turn(&mut self.radius, 10, 50, 200),
++            5 => turn(&mut self.deadzone, 2, 0, 40),
++            6 => self.buzz = !self.buzz,
++            _ => {}
++        }
++    }
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Control {
++    Stick,
++    Button(PadState, &'static str),
++    /// opens the remaster's menu, like the left stick clicked
++    Menu,
++    /// shows or hides the mini map
++    Map,
++}
++
++/// where a control is in the window, in pixels: its middle and how far it reaches
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct Place {
++    pub control: Control,
++    pub x: f32,
++    pub y: f32,
++    pub reach: f32,
++}
++
++/// where everything is for a window, and where a thumb may land for the floating circle pad
++#[derive(Debug, Clone, Default, PartialEq)]
++pub struct Places {
++    pub all: Vec<Place>,
++    /// left, top, right, bottom
++    zone: [f32; 4],
++    bottom: Option<Viewport>,
++}
++
++/// the part of a window held upright the screens take, from the top: what they need, leaving the controls the rest
++pub fn upright_part(width: f32, height: f32) -> f32 {
++    // the screens one over the other as wide as the window, 400 by 480
++    ((width * 1.2 + height * 0.02) / height).clamp(0.3, 0.64)
++}
++
++impl Places {
++    /// screens_end is where the screens' part of the window ends from the top, the window's height when they have it all
++    pub fn new(width: f32, height: f32, bottom: Option<Viewport>, settings: &TouchSettings, map: bool) -> Places {
++        use Control::{Button, Map, Menu, Stick};
++        let upright = height > width;
++        let mut all = Vec::new();
++        let size = settings.size as f32 / 100.0;
++        let zone;
++        if upright {
++            let top = height * upright_part(width, height);
++            let room = height - top;
++            // everything's measured in this: the width, or what fits under the screens
++            let unit = width.min(room / 0.86);
++            let scale = size.min(1.12);
++            let mut put = |control, x: f32, y: f32, reach: f32| all.push(Place { control, x, y: top + y * unit, reach: reach * unit * scale });
++            put(Button(PadState::ZL, "LT"), 0.09 * unit, 0.09, 0.062);
++            put(Button(PadState::L, "L"), 0.23 * unit, 0.09, 0.062);
++            put(Button(PadState::R, "R"), width - 0.23 * unit, 0.09, 0.062);
++            put(Button(PadState::ZR, "RT"), width - 0.09 * unit, 0.09, 0.062);
++            put(Menu, width / 2.0 - 0.07 * unit, 0.09, 0.052);
++            if map {
++                put(Map, width / 2.0 + 0.07 * unit, 0.09, 0.052);
++            }
++            put(Stick, 0.25 * unit, 0.46, 0.16);
++            face(&mut |control, x, y| put(control, width - 0.25 * unit + x * unit, 0.46 + y, 0.082), 0.135);
++            put(Button(PadState::SELECT, "SELECT"), width / 2.0 - 0.1 * unit, 0.77, 0.052);
++            put(Button(PadState::START, "START"), width / 2.0 + 0.1 * unit, 0.77, 0.052);
++            zone = [0.0, top + 0.18 * unit, width * 0.48, height];
++        } else {
++            // the free space beside the bottom screen: the controls shrink where they'd reach over it
++            let side = bottom.map_or(width * 0.3, |bottom| bottom.x.min(width - bottom.x - bottom.width));
++            let mut unit = height * size;
++            if side > height * 0.18 {
++                unit = unit.min(side / 0.5);
++            }
++            let unit = unit.min(height * 1.12);
++            let low = height - 0.31 * unit;
++            let mut put = |control, x: f32, y: f32, reach: f32| all.push(Place { control, x, y, reach: reach * unit });
++            put(Button(PadState::L, "L"), 0.1 * unit, 0.085 * unit, 0.066);
++            put(Button(PadState::ZL, "LT"), 0.26 * unit, 0.085 * unit, 0.066);
++            put(Button(PadState::R, "R"), width - 0.1 * unit, 0.085 * unit, 0.066);
++            put(Button(PadState::ZR, "RT"), width - 0.26 * unit, 0.085 * unit, 0.066);
++            put(Menu, 0.1 * unit, 0.25 * unit, 0.056);
++            if map {
++                put(Map, 0.24 * unit, 0.25 * unit, 0.056);
++            }
++            put(Stick, 0.25 * unit, low, 0.16);
++            face(&mut |control, x, y| put(control, width - 0.25 * unit + x * unit, low + y * unit, 0.08), 0.135);
++            put(Button(PadState::SELECT, "SELECT"), 0.44 * unit, height - 0.07 * unit, 0.05);
++            put(Button(PadState::START, "START"), width - 0.44 * unit, height - 0.07 * unit, 0.05);
++            zone = [0.0, 0.36 * unit, (width * 0.4).min(bottom.map_or(f32::MAX, |bottom| if bottom.x > height * 0.18 { bottom.x } else { f32::MAX })), height];
++        }
++        Places { all, zone, bottom }
++    }
++
++    fn stick(&self) -> Option<&Place> {
++        self.all.iter().find(|place| place.control == Control::Stick)
++    }
++
++    /// the button at a point, a little slack around each one, but none of it over the bottom screen, which a finger there is for
++    fn button_at(&self, x: f32, y: f32) -> Option<Control> {
++        let over = self.bottom.is_some_and(|bottom| x >= bottom.x && y >= bottom.y && x < bottom.x + bottom.width && y < bottom.y + bottom.height);
++        let slack = if over { 1.0 } else { 1.22 };
++        self.all
++            .iter()
++            .filter(|place| place.control != Control::Stick)
++            .map(|place| (place, (place.x - x).hypot(place.y - y) / place.reach))
++            .filter(|(_, away)| *away <= slack)
++            .min_by(|a, b| a.1.total_cmp(&b.1))
++            .map(|(place, _)| place.control)
++    }
++}
++
++/// A, B, X and Y where the 3DS has them, around a middle
++fn face(put: &mut dyn FnMut(Control, f32, f32), away: f32) {
++    put(Control::Button(PadState::A, "A"), away, 0.0);
++    put(Control::Button(PadState::B, "B"), 0.0, away);
++    put(Control::Button(PadState::X, "X"), 0.0, -away);
++    put(Control::Button(PadState::Y, "Y"), -away, 0.0);
++}
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++enum Held {
++    /// pushed from a middle to a point
++    Stick { middle: [f32; 2], to: [f32; 2] },
++    /// nothing while it slid off every button
++    Button(Option<Control>),
++}
++
++/// what the fingers hold
++#[derive(Debug, Default)]
++pub struct TouchPad {
++    fingers: Vec<(u64, Held)>,
++}
++
++/// what became of a touch
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Took {
++    /// nothing of it's here, it's for the bottom screen or the menus
++    No,
++    Yes,
++    /// a button was just pressed
++    Pressed(Control),
++}
++
++impl TouchPad {
++    pub fn release(&mut self) {
++        self.fingers.clear();
++    }
++
++    pub fn event(&mut self, phase: TouchPhase, id: u64, [x, y]: [f32; 2], places: &Places, settings: &TouchSettings) -> Took {
++        let at = self.fingers.iter().position(|(finger, _)| *finger == id);
++        match (phase, at) {
++            (TouchPhase::Started, at) => {
++                // a finger whose end never came
++                if let Some(at) = at {
++                    self.fingers.remove(at);
++                }
++                if let Some(control) = places.button_at(x, y) {
++                    self.fingers.push((id, Held::Button(Some(control))));
++                    return Took::Pressed(control);
++                }
++                let Some(stick) = places.stick() else { return Took::No };
++                // one thumb at a time
++                if self.fingers.iter().any(|(_, held)| matches!(held, Held::Stick { .. })) {
++                    return Took::No;
++                }
++                let near = (stick.x - x).hypot(stick.y - y) <= stick.reach * 1.25;
++                let [left, top, right, bottom] = places.zone;
++                let inside = settings.floating && x >= left && y >= top && x < right && y < bottom;
++                if !near && !inside {
++                    return Took::No;
++                }
++                let middle = if settings.floating { [x, y] } else { [stick.x, stick.y] };
++                self.fingers.push((id, Held::Stick { middle, to: [x, y] }));
++                Took::Yes
++            }
++            (TouchPhase::Moved, Some(at)) => {
++                match &mut self.fingers[at].1 {
++                    Held::Stick { middle, to } => {
++                        *to = [x, y];
++                        // the floating one comes along when the thumb goes far past its edge
++                        let reach = places.stick().map_or(1.0, |stick| stick.reach) * 1.6;
++                        let (dx, dy) = (x - middle[0], y - middle[1]);
++                        let far = dx.hypot(dy);
++                        if settings.floating && far > reach {
++                            *middle = [x - dx / far * reach, y - dy / far * reach];
++                        }
++                    }
++                    Held::Button(control) => {
++                        // a thumb rolls from one button to the next, the menu and the map take a press of their own
++                        let now = places.button_at(x, y).filter(|now| matches!(now, Control::Button(..)) || Some(*now) == *control);
++                        if now != *control {
++                            *control = now;
++                            if let Some(now) = now {
++                                return Took::Pressed(now);
++                            }
++                        }
++                    }
++                }
++                Took::Yes
++            }
++            (TouchPhase::Ended | TouchPhase::Cancelled, Some(at)) => {
++                self.fingers.remove(at);
++                Took::Yes
++            }
++            _ => Took::No,
++        }
++    }
++
++    pub fn buttons(&self) -> PadState {
++        self.fingers.iter().fold(PadState::empty(), |all, (_, held)| match held {
++            Held::Button(Some(Control::Button(button, _))) => all | *button,
++            _ => all,
++        })
++    }
++
++    /// the circle pad's push, right and up positive, 1 at its edge, nothing inside the dead zone
++    pub fn stick(&self, places: &Places, settings: &TouchSettings) -> [f32; 2] {
++        let Some((middle, to)) = self.fingers.iter().find_map(|(_, held)| match held {
++            Held::Stick { middle, to } => Some((middle, to)),
++            _ => None,
++        }) else {
++            return [0.0; 2];
++        };
++        let reach = places.stick().map_or(1.0, |stick| stick.reach) * settings.radius as f32 / 100.0;
++        let (x, y) = ((to[0] - middle[0]) / reach, (middle[1] - to[1]) / reach);
++        let push = x.hypot(y);
++        let dead = settings.deadzone as f32 / 100.0;
++        if push <= dead || push == 0.0 {
++            return [0.0; 2];
++        }
++        let strength = ((push - dead) / (1.0 - dead)).min(1.0);
++        [x / push * strength, y / push * strength]
++    }
++
++    /// draws them, clear enough to see the game through
++    pub fn draw(&self, ctx: &egui::Context, places: &Places, settings: &TouchSettings) {
++        use egui::{pos2, Align2, Color32, FontId, Stroke};
++        let points = ctx.pixels_per_point();
++        let solid = settings.opacity as f32 / 100.0;
++        let shade = |color: Color32, by: f32| color.gamma_multiply(by.clamp(0.0, 1.0));
++        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("touch pad")));
++        for place in &places.all {
++            let (middle, reach) = (pos2(place.x / points, place.y / points), place.reach / points);
++            if place.control == Control::Stick {
++                let held = self.fingers.iter().find_map(|(_, held)| match held {
++                    Held::Stick { middle, to } => Some((*middle, *to)),
++                    _ => None,
++                });
++                let (middle, knob) = match held {
++                    Some(([mx, my], [x, y])) => {
++                        let (dx, dy) = (x - mx, y - my);
++                        let by = (place.reach / dx.hypot(dy).max(1.0)).min(1.0);
++                        (pos2(mx / points, my / points), pos2((mx + dx * by) / points, (my + dy * by) / points))
++                    }
++                    None => (middle, middle),
++                };
++                let by = if held.is_some() { (solid * 1.4).min(1.0) } else { solid };
++                painter.circle(middle, reach, shade(Color32::from_rgb(30, 25, 20), by * 0.55), Stroke::new(reach * 0.05, shade(Color32::WHITE, by)));
++                painter.circle(knob, reach * 0.46, shade(Color32::from_rgb(240, 232, 215), by), Stroke::new(reach * 0.04, shade(Color32::from_rgb(70, 45, 25), by)));
++                continue;
++            }
++            let pressed = self.fingers.iter().any(|(_, held)| *held == Held::Button(Some(place.control)));
++            let color = match place.control {
++                Control::Button(button, _) if button == PadState::A => Color32::from_rgb(205, 55, 45),
++                Control::Button(button, _) if button == PadState::B => Color32::from_rgb(225, 165, 35),
++                Control::Button(button, _) if button == PadState::X => Color32::from_rgb(55, 110, 200),
++                Control::Button(button, _) if button == PadState::Y => Color32::from_rgb(65, 155, 75),
++                _ => Color32::from_rgb(60, 50, 42),
++            };
++            let by = if pressed { 1.0 } else { solid };
++            let reach = if pressed { reach * 1.1 } else { reach };
++            painter.circle(middle, reach, shade(color, by), Stroke::new(reach * 0.07, shade(Color32::WHITE, by)));
++            let ink = shade(Color32::WHITE, (by * 1.6).min(1.0));
++            let stroke = Stroke::new(reach * 0.12, ink);
++            match place.control {
++                Control::Menu => {
++                    for line in [-0.3, 0.0, 0.3] {
++                        painter.line_segment([pos2(middle.x - reach * 0.42, middle.y + line * reach), pos2(middle.x + reach * 0.42, middle.y + line * reach)], stroke);
++                    }
++                }
++                Control::Map => {
++                    // a folded map w/ a pin
++                    let corner = |x: f32, y: f32| pos2(middle.x + x * reach, middle.y + y * reach);
++                    let outline = [corner(-0.5, -0.25), corner(-0.17, -0.4), corner(0.17, -0.25), corner(0.5, -0.4), corner(0.5, 0.3), corner(0.17, 0.45), corner(-0.17, 0.3), corner(-0.5, 0.45), corner(-0.5, -0.25)];
++                    painter.add(egui::Shape::line(outline.to_vec(), Stroke::new(reach * 0.09, ink)));
++                    painter.circle_filled(corner(0.0, -0.02), reach * 0.13, shade(Color32::from_rgb(255, 120, 100), (by * 1.6).min(1.0)));
++                }
++                Control::Button(_, name) => {
++                    let size = if name.len() > 2 { 0.5 } else { 0.95 };
++                    painter.text(middle, Align2::CENTER_CENTER, name, FontId::proportional(reach * size), ink);
++                }
++                Control::Stick => {}
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use zakuro_gpu::{layout, ScreenLayout, ScreenOrientation};
++
++    /// phones and tablets, the long side first: 20:9, 19.5:9, 16:9, 16:10 and 4:3
++    const DEVICES: [(u32, u32); 6] = [(2400, 1080), (3120, 1440), (1920, 1080), (1280, 720), (2560, 1600), (2048, 1536)];
++
++    fn wide(width: u32, height: u32) -> Places {
++        let (_, bottom) = layout(width, height, ScreenLayout::TallTop, ScreenOrientation::North, 400.0, false);
++        Places::new(width as f32, height as f32, bottom, &TouchSettings::default(), true)
++    }
++
++    fn upright(width: u32, height: u32) -> Places {
++        let part = (height as f32 * upright_part(width as f32, height as f32)) as u32;
++        let (_, bottom) = layout(width, part, ScreenLayout::Stacked, ScreenOrientation::North, 400.0, false);
++        Places::new(width as f32, height as f32, bottom, &TouchSettings::default(), true)
++    }
++
++    /// no control covers the bottom screen, another control or the window's edge, on any of them, either way up
++    #[test]
++    fn controls_keep_off_the_bottom_screen_and_each_other() {
++        for (long, short) in DEVICES {
++            for (places, width, height) in [(wide(long, short), long, short), (upright(short, long), short, long)] {
++                let bottom = places.bottom.unwrap();
++                for (index, place) in places.all.iter().enumerate() {
++                    let which = format!("{:?} on {width}x{height}", place.control);
++                    let near = [place.x.clamp(bottom.x, bottom.x + bottom.width), place.y.clamp(bottom.y, bottom.y + bottom.height)];
++                    assert!((near[0] - place.x).hypot(near[1] - place.y) >= place.reach * 0.99, "{which} covers the bottom screen");
++                    assert!(place.x - place.reach >= 0.0 && place.y - place.reach >= 0.0, "{which} is cut off");
++                    assert!(place.x + place.reach <= width as f32 && place.y + place.reach <= height as f32, "{which} is cut off");
++                    for other in &places.all[index + 1..] {
++                        let away = (place.x - other.x).hypot(place.y - other.y);
++                        assert!(away >= (place.reach + other.reach) * 0.98, "{which} and {:?} overlap", other.control);
++                    }
++                }
++            }
++        }
++    }
++
++    /// every point of the bottom screen's for the game, w/ the floating circle pad on too
++    #[test]
++    fn a_finger_on_the_bottom_screen_is_the_games() {
++        for (long, short) in DEVICES {
++            for places in [wide(long, short), upright(short, long)] {
++                let bottom = places.bottom.unwrap();
++                for step in 0..400 {
++                    let (u, v) = ((step % 20) as f32 / 19.99, (step / 20) as f32 / 19.99);
++                    let at = [bottom.x + u * bottom.width, bottom.y + v * bottom.height];
++                    let took = TouchPad::default().event(TouchPhase::Started, 1, at, &places, &TouchSettings::default());
++                    assert_eq!(took, Took::No, "{at:?} of {bottom:?}");
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn fingers_hold_the_stick_and_buttons_at_once() {
++        let (places, settings) = (wide(2400, 1080), TouchSettings::default());
++        let find = |wanted: PadState| places.all.iter().find(|place| matches!(place.control, Control::Button(button, _) if button == wanted)).unwrap();
++        let (a, b) = (find(PadState::A), find(PadState::B));
++        let mut pad = TouchPad::default();
++        let reach = places.stick().unwrap().reach;
++        assert_eq!(pad.event(TouchPhase::Started, 7, [300.0, 800.0], &places, &settings), Took::Yes);
++        assert_eq!(pad.stick(&places, &settings), [0.0; 2]);
++        pad.event(TouchPhase::Moved, 7, [300.0 + reach, 800.0], &places, &settings);
++        assert!(matches!(pad.event(TouchPhase::Started, 9, [a.x, a.y], &places, &settings), Took::Pressed(Control::Button(button, _)) if button == PadState::A));
++        assert_eq!(pad.buttons(), PadState::A);
++        let [x, y] = pad.stick(&places, &settings);
++        assert!(x > 0.99 && y.abs() < 0.01, "{x} {y}");
++        // up is up
++        pad.event(TouchPhase::Moved, 7, [300.0, 800.0 - reach], &places, &settings);
++        assert!(pad.stick(&places, &settings)[1] > 0.99);
++        // the thumb rolls from A to B
++        pad.event(TouchPhase::Moved, 9, [b.x, b.y], &places, &settings);
++        assert_eq!(pad.buttons(), PadState::B);
++        pad.event(TouchPhase::Ended, 9, [b.x, b.y], &places, &settings);
++        pad.event(TouchPhase::Cancelled, 7, [0.0, 0.0], &places, &settings);
++        assert_eq!((pad.buttons(), pad.stick(&places, &settings)), (PadState::empty(), [0.0; 2]));
++    }
++
++    #[test]
++    fn the_dead_zone_holds_still_and_pushes_start_from_nothing() {
++        let (places, settings) = (wide(2400, 1080), TouchSettings { deadzone: 20, ..TouchSettings::default() });
++        let reach = places.stick().unwrap().reach;
++        let mut pad = TouchPad::default();
++        pad.event(TouchPhase::Started, 1, [300.0, 800.0], &places, &settings);
++        pad.event(TouchPhase::Moved, 1, [300.0 + reach * 0.19, 800.0], &places, &settings);
++        assert_eq!(pad.stick(&places, &settings), [0.0; 2]);
++        pad.event(TouchPhase::Moved, 1, [300.0 + reach * 0.22, 800.0], &places, &settings);
++        let [x, _] = pad.stick(&places, &settings);
++        assert!(x > 0.0 && x < 0.05, "{x}");
++    }
++
++    #[test]
++    fn every_row_changes_something_and_goes_round() {
++        for index in 0..TouchSettings::default().rows().len() {
++            let mut settings = TouchSettings::default();
++            settings.change(index, 1);
++            assert_ne!(settings, TouchSettings::default(), "row {index}");
++            for _ in 0..40 {
++                settings.change(index, 1);
++                settings.change(index, 0);
++                settings.change(index, -1);
++            }
++            assert!((60..=150).contains(&settings.size) && (10..=100).contains(&settings.opacity) && settings.deadzone <= 40 && settings.radius >= 50);
++        }
++    }
++
++    /// ZAKURO_TOUCH_PICTURES=<folder>: what they look like on a phone, both ways up
++    #[test]
++    fn touch_pictures() {
++        let Some(folder) = std::env::var_os("ZAKURO_TOUCH_PICTURES") else { return };
++        for (name, places, size) in [("wide", wide(2400, 1080), (2400, 1080)), ("upright", upright(1080, 2400), (1080, 2400)), ("tablet", wide(2048, 1536), (2048, 1536))] {
++            crate::menus::picture(size, &std::path::Path::new(&folder).join(format!("{name}.png")), |ctx| TouchPad::default().draw(ctx, &places, &TouchSettings::default()));
++        }
++    }
++}
+diff --git a/crates/zakuro/src/zig.rs b/crates/zakuro/src/zig.rs
+index 5199c13..379ffc2 100644
+--- a/crates/zakuro/src/zig.rs
++++ b/crates/zakuro/src/zig.rs
+@@ -60,6 +60,15 @@ pub fn installed(tools: &Path) -> Option<Compiler> {
+     program.is_file().then(|| Compiler::new(program, &["cc"]))
+ }
+ 
++/// the compiler's way of making a library for an Android phone: the generated code calls no function of a C library,
++/// so one made for another Linux loads there as long as nothing's linked to it
++pub fn for_android(zig: Compiler) -> Compiler {
++    let mut compiler = zig;
++    let target = ["-target", "aarch64-linux-musl", "-mcpu=generic", "-fPIC", "-fvisibility=hidden", "-nostdlib", "-Wl,-z,max-page-size=16384"];
++    compiler.leading.extend(target.map(str::to_owned));
++    compiler
++}
++
+ /// the program downloads go thru, curl, which Linux, macOS and Windows 10+ mostly have, or else wget, some Linux systems have that instead
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ enum Fetcher {
