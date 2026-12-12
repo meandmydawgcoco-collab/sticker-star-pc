@@ -220,7 +220,7 @@ fn settings(appdata: &Path, title: &str) -> Result<(), String> {
     ));
     let _ = std::fs::create_dir_all(settings.parent().unwrap());
     std::fs::write(&settings, text).map_err(|e| e.to_string())?;
-    println!("Sticker Star set to: 5x resolution, English. Hold X (or press F2) while playing for the Remaster menu.");
+    println!("Sticker Star set to: 5x resolution, English. Click the left stick (or press F2) while playing for the Remaster menu.");
     Ok(())
 }
 

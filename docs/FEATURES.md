@@ -1,52 +1,93 @@
 # Features
 
 Everything here lives in Zakuro's in-game menu: **click the left stick** on a controller, or press **F2** on a
-keyboard. Switch tabs with LB/RB (Q/E or Page Up/Down on a keyboard), move with the D-pad or
-arrows, change a row with A (Enter). Settings are saved per game in
+keyboard. Switch tabs with LB/RB (Q/E or Page Up/Down on a keyboard), move with the D-pad, the left stick or
+the arrows (hold to go faster), change a row with left / right, pick or open with A (Enter), go back with B (Esc).
+Settings are saved per game in
 `%APPDATA%\zakuro\qol\00040000000A5F00-*.toml`.
 
 ## Remaster tab
 
+The first page has the Style, a page for each kind of option, and a few rows used all the time. **A** opens a page,
+**B** goes back.
+
 | Row | Choices | Remaster default | What it does |
 | --- | --- | --- | --- |
 | Style | Original game / Remaster / Custom | Remaster | **Original game** turns every option below off: the game plays exactly as it shipped. **Remaster** puts the recommended values back. Changing any row makes it Custom. |
+| Game speed | 1x–4x | 1x | The whole game, all the time. |
+| Fast text | Off / On | Off | Speeds the game up while a speech box is on screen. Works with and without the TTYD pack. |
+| Stuck? Back to the room's entrance | | | Puts Mario back where he came into the room he's in. Not a cheat. |
+
+### Battle
+
+| Row | Choices | Remaster default | What it does |
+| --- | --- | --- | --- |
+| Timed block | Off / Block / Block + counter | Block + counter | In battle, press A (B on an Xbox pad) just before an enemy's attack lands, a window of about a fifth of a second inside the game's own guard timing; holding it after is fine: no damage, and a "Blocked!" star pops up. With counter, the attacker loses 2 HP (never its last point, so the game still decides the win) and a "Countered!" star pops up. Slightly early or late is the game's own guard (1 less damage). Mashing A doesn't count. |
+| Block cue | Off / On | On | A gold star shines on Mario's glove (and a light buzz) before an enemy's hit lands, brightest at the moment to press, from its very first attack: the remaster watches the enemy close in and works out when it'll reach Mario. Every enemy type, Bowser Jr. too. An attack that doesn't come over (a throw) gets it once its timing's been seen. No shine during Mario's own turn. |
+| Choose target | Off / On | On | In battle, LT / RT (ZL / ZR) picks which enemy your stickers go for, before or after you pick the sticker. The game's own red marker moves to it and nobody moves: the one call an attack makes to the game's target picker first goes through a few lines of Zakuro's that put your pick in, and the picker itself is left as it is. Stickers that hit several enemies still hit them all. Off puts the game's own picker back. |
+| Enemy HP | Off / On | Off | In battle, each enemy's own HP in a small list on the right, front to back (the game only shows them added together). The one picked with Choose target is marked. |
+| Running away | Game's own / Mash A | Mash A | After tapping Run Away, mash A while Mario runs: the screen darkens as you go, the game's own Good, Great and Excellent sounds play as you get a third, two thirds and all the way there, and he gets away once it's dark. Against stronger enemies (their HP together over 20, over 80) only every 2nd or 3rd press counts. The game's own run has a roll that can fail before the mash and a 50% chance to get away without it; this takes both out, by changing two numbers in your own game's battle scripts (made by the remaster, nothing shipped). Battles that don't let you run stay that way. From the next start. |
+| Difficulty | Normal / Hard / Very hard | Normal | Hard: enemies get 1.5x HP, each hit on Mario costs 1 more HP, and the coins a battle gives are halved. Very hard: 2x HP, +2 damage, a quarter of the coins. The remaster's own bonus coins aren't cut. |
+| Battle speed | 1x / 2x / 4x | 1x | Runs the game faster only while a battle is on. |
+| Battle slow motion | Off / Hold ZL / Always | Off | Half speed in battles, to time the Battle Spinner and action commands. |
+| Boss checkpoint | Off / On | On | Saves a state the moment a boss battle starts. "Retry boss" loads it. |
+
+### Rewards and stickers
+
+| Row | Choices | Remaster default | What it does |
+| --- | --- | --- | --- |
 | Battle rewards | Off / On | On | Bonus coins after each win: 3, +2 per win in a row (up to +10), +5 for a perfect win, +50 for a boss. |
 | Heal after battle | Off / 25% / 50% / Full | 25% | Gives back part of your max HP after a win. |
 | Level-ups | Off / On | Off | Like Thousand-Year Door: a win gives Star Points, each enemy's level less Mario's, times 0.5 for one or two enemies (0.55 / 0.65 / 0.75 for three / four / five or more), at least 1 and at most 100. Sticker Star has no enemy levels, so one is half its max HP plus twice its attack (a Goomba is 6). 100 Star Points is a level: +5 max HP up to the game's own 100, and a full heal. |
-| Battle speed | 1x / 2x / 4x | 1x | Runs the game faster only while a battle is on. |
-| Boss checkpoint | Off / On | On | Saves a state the moment a boss battle starts. "Retry boss" loads it. |
-| Autosave | Off / 5 / 10 / 15 min | 10 min | A rotating save state (3 kept), never taken during a battle. "Load newest autosave" is in the Save states tab. |
 | Sticker drops | Off / Sometimes / Always | Sometimes | A chance of a free sticker after each win (Jump, Hammer, shiny ones, Mushroom, Fire or Ice Flower). It goes into an empty spot in your album; press START in the album to see it. |
-| Timed block | Off / Block / Block + counter | Block + counter | In battle, press A (B on an Xbox pad) just before an enemy's attack lands, a window of about a fifth of a second inside the game's own guard timing; holding it after is fine: no damage, and a "Blocked!" star pops up. With counter, the attacker loses 2 HP (never its last point, so the game still decides the win) and a "Countered!" star pops up. Slightly early or late is the game's own guard (1 less damage). Mashing A doesn't count. |
-| Warp to a level | Off / a level | Off | Cheats tab, for testing: pick a level by its name (all 6 worlds, Decalburg, Surfshine Harbour), the game restarts with your progress standing on it on the map (pick the same file, Continue, press A). |
-| TTYD pack's win banner | always | | The TTYD-style pack's "You got 0 Star Points!" picture always says 0, so it's always left out and the game's own banner shows; with Level-ups on, the real count is in the message after the battle. |
-| Widescreen edges | (with widescreen) | | With the top screen wider, the game is told the screen's that wide when it decides what's in view, so things at the sides don't pop in late. |
-| Choose target | Off / On | On | In battle, LT / RT (ZL / ZR) picks which enemy your stickers go for, before or after you pick the sticker. The game's own red marker moves to it and nobody moves: the one call an attack makes to the game's target picker first goes through a few lines of Zakuro's that put your pick in, and the picker itself is left as it is. Stickers that hit several enemies still hit them all. Off puts the game's own picker back. |
-| Mini map (test) | Off / On | Off | A proof of concept: a small map in the top right while exploring, drawing where Mario's walked in the room and a red dot for him. Fresh in each room, hidden in battles. |
-| Block cue | Off / On | On | A gold star shines on Mario's glove (and a light buzz) before an enemy's hit lands, brightest at the moment to press, from its very first attack: the remaster watches the enemy close in and works out when it'll reach Mario. Every enemy type, Bowser Jr. too. An attack that doesn't come over (a throw) gets it once its timing's been seen. No shine during Mario's own turn. |
 | Jump & Hammer never run out | Off / On | On | Out of battle, when your album has no Jump (or no Hammer) left, one comes back. |
 | Give back Jumps & Hammers after battle | Off / On | On | Plain Jump and Hammer stickers used in a battle come back to the same spot afterwards, so basic attacks are free (like the Sticker Comet mod's permanent basics). Shiny and other stickers are still used up. |
-| Difficulty | Normal / Hard / Very hard | Normal | Hard: enemies get 1.5x HP, each hit on Mario costs 1 more HP, and the coins a battle gives are halved. Very hard: 2x HP, +2 damage, a quarter of the coins. The remaster's own bonus coins aren't cut. |
-| Battle slow motion | Off / Hold ZL / Always | Off | Half speed in battles, to time the Battle Spinner and action commands. |
-| Controller rumble | Off / Light / Strong | Light | Rumble on a block, a counter, a hit you take, a win and a new sticker. |
+
+### Mini map
+
+| Row | Choices | Remaster default | What it does |
+| --- | --- | --- | --- |
+| Mini map | Off / On | Off | A live map in the top right while exploring: the room's real floor plan (read from your own game's files, higher ground is lighter), Mario with the way he faces, enemies where they are right now (a beaten one is gone), ? Blocks and stickers still there, hidden blocks, Paperize spots, Save Blocks, Heart Blocks, exits, pipes, doors, Toads and signs. Small arrows mean higher up or lower down. Hidden in battles, menus and on the world map. Controller: flick the right stick up to show or hide it, down for the icon list, left / right to zoom. Keyboard: M and N. It has its own plain icons; put your own pictures (same file names, .png) in the game's mods folder under `minimap-icons` to use those instead. |
+| Zoom, size, opacity | a few steps | Whole room, Medium, 85% | With a mouse the map can be dragged anywhere; double-click puts it back. |
+| Show enemies / secrets / collectibles / places / coins | Off / On | On (coins Off) | Which icons it draws. Secrets are a spoiler: turn them off to find things yourself. |
+| Debug readout | Off / On | Off | What the map read, bottom left: for bug reports. |
+
+### Screen and controls
+
+| Row | Choices | Remaster default | What it does |
+| --- | --- | --- | --- |
 | One-screen layout | Off / On | On | Needs Display > Smart layout. One 16:9 picture: a small corner map out of battle; in battle the sticker album is a panel at the top middle, over the sky. |
 | Album while exploring | Shown / On tap | On tap | With the one-screen layout: out of battle the album corner is hidden, and shows for 4 seconds after you tap the screen or press SELECT or START. Menus and battles as before. |
+| Controller rumble | Off / Light / Strong | Light | Rumble on a block, a counter, a hit you take, a win and a new sticker. |
 | Hold START for 4x speed | Off / On | On | Holding START a third of a second runs the game 4 times as fast while held; a shorter press is START as always (given to the game when you let go). |
-| Skip the intro | Off / On | Off | For a NEW game: once you reach the wrecked Decalburg, Zakuro writes a save just after the intro into your first empty save slot (never over a used one), backs up your saves and restarts the game. Continue that file, pick Decalburg on the map, and you're in the fixed town with 15 starter stickers (4 Jump, 2 Shiny Jump, 4 Hammer, Shiny Hammer, 2 Mushroom, Fire Flower, Ice Flower). |
+| Pause while this menu is open | Off / On | On | The game waits while you're in the menu. |
+
+With the top screen wider, the game is also told so when it decides what's in view, so things at the sides don't pop in late.
+
+### Saves and new game
+
+| Row | Choices | Remaster default | What it does |
+| --- | --- | --- | --- |
+| Autosave | Off / 5 / 10 / 15 min | 10 min | A rotating save state (3 kept), never taken during a battle. "Load newest autosave" is in the Save states tab. |
 | Save backups | Off / On | On | Copies the game's own save files to `%APPDATA%\zakuro\backups\00040000000A5F00` at every start (10 kept). "Back up saves now" does it on demand. |
-| Game speed | 1x–4x | 1x | The whole game, all the time. |
-| Fast text | Off / On | Off | Speeds the game up while a speech box is on screen. Works with and without the TTYD pack. |
+| Skip the intro | Off / On | Off | For a NEW game: once you reach the wrecked Decalburg, Zakuro writes a save just after the intro into your first empty save slot (never over a used one), backs up your saves and restarts the game. Continue that file, pick Decalburg on the map, and you're in the fixed town with 15 starter stickers (4 Jump, 2 Shiny Jump, 4 Hammer, Shiny Hammer, 2 Mushroom, Fire Flower, Ice Flower). |
+
+### Mods and randomizer
+
+| Row | Choices | Remaster default | What it does |
+| --- | --- | --- | --- |
 | Texture pack | Off / On | On if installed | Turns the HD texture pack on and off straight away. |
 | Game file mods | Off / On | On if installed | All game file mods at once, on and off. Takes effect the next time the game starts. |
-| Sticker randomizer | Off / On | Off | Shuffles which battle sticker lies at each spot in the world, same-size stickers trading places. Made by the remaster from your own game's placement file (nothing downloaded or shipped). Things, HP-Up hearts, coins, Decalburg (its tutorial) and Toads' gifts stay as they were. From the next start; save states made before keep the old stickers. |
-| Running away | Game's own / Mash A | Mash A | After tapping Run Away, mash A while Mario runs: the screen darkens as you go, the game's own Good, Great and Excellent sounds play as you get a third, two thirds and all the way there, and he gets away once it's dark. Against stronger enemies (their HP together over 20, over 80) only every 2nd or 3rd press counts. The game's own run has a roll that can fail before the mash and a 50% chance to get away without it; this takes both out, by changing two numbers in your own game's battle scripts (made by the remaster, nothing shipped). Battles that don't let you run stay that way. From the next start. |
-| Randomizer seed | 1 to 99 | 1 | Which shuffle: a seed always gives the same stickers, so it can be shared. |
 | Mod: TTYD-style pack | Off / On | On | The TTYD pack's models and files (its pictures are the Texture pack row). |
-| Mod music | Original / TTYD-style pack's | TTYD-style pack's | Original: the game's own music everywhere with the pack's looks kept (the pack's music is moved to a pack of its own, ttyd-music). From the next start. |
 | Sticker pictures | Original / Texture pack's | Texture pack's | Original: the texture pack's sticker pictures (its sticker folder) left out, the rest of it kept. Changes at once. |
+| Mod music | Original / TTYD-style pack's | TTYD-style pack's | Original: the game's own music everywhere with the pack's looks kept (the pack's music is moved to a pack of its own, ttyd-music). From the next start. |
 | Mod: Royal Sticker boss defense | Off / On | On | HunterXuman's mod: Royal Sticker bosses defend like Shiny enemies; Bowser Jr. and Whomp lose their defense. (The TTYD pack carries the same file; installing this mod gives it its own switch.) |
 | Mod: Skippable dialogue | Off / On | Off | Turns on the game's own message skip everywhere. |
 | Mod: Skip intro (community) | Off / On | Off | Starts a new game at the Sticker Fest, past the storybook. |
+| Sticker randomizer | Off / On | Off | Shuffles which battle sticker lies at each spot in the world, same-size stickers trading places. Made by the remaster from your own game's placement file (nothing downloaded or shipped). Things, HP-Up hearts, coins, Decalburg (its tutorial) and Toads' gifts stay as they were. From the next start; save states made before keep the old stickers. |
+| Randomizer seed | 1 to 99 | 1 | Which shuffle: a seed always gives the same stickers, so it can be shared. |
+
+The TTYD-style pack's "You got 0 Star Points!" picture always says 0, so it's always left out and the game's own banner shows; with Level-ups on, the real count is in the message after the battle.
 
 ## Journal tab
 
@@ -55,20 +96,38 @@ to find it, all 16 HP-Up Hearts, and what's behind every secret door. "May" mark
 
 ## Cheats tab
 
-Off by default. **Turn all on** / **Turn all off** at the bottom.
+Everything here is off by default.
 
-- Infinite HP
-- Max HP: Off / 100 / 175
-- 9999 coins
-- More album pages (untested, see Known issues)
+- **Infinite HP**, **Max HP** (100 / 175), **Max coins** (9999), **Full album** (more album pages, untested).
+- **Give a sticker**: pick a kind (Jumps, Hammers, Flowers, Things...), then a sticker. Nothing is given until you say
+  yes: a question comes up, left / right picks how many (up to 10), A gives, B doesn't. It goes in your album wherever
+  it fits; press START in the album to see it. There are also ready-made sets: Starter, Healing, Fire and ice, Secret
+  doors. While exploring only.
+- **Heal now**.
+- **Warp to a level**: pick the world, then the level, and confirm. Your saves are backed up, your progress is written
+  as standing on that level, and the game starts again (pick the file it names, Continue, press A).
+- **Turn all cheats off**.
 
 While any cheat is on, achievements are paused and RecompLauncher is told the session is casual.
 Cheats only write the values while they're on; turning them off leaves your save as it is then.
 
 ## Progress tab
 
-Your achievements (★ earned, ☆ not yet) and statistics: battles won, perfect wins, bosses beaten,
-battles run away from, best win streak, bonus coins earned, level, XP and time played.
+- **What's left to find**: every level's Comet Pieces (41) and HP-Up Hearts lying in levels (13), counted from your own
+  save. Checked against a save with everything: 41 of 41 and 13 of 13.
+- **Achievements** and **Statistics**: battles won, perfect wins, bosses beaten, best win streak, level, XP, time played.
+
+## Display tab
+
+Zakuro's own layout options, and:
+
+| Row | Choices | Remaster default | What it does |
+| --- | --- | --- | --- |
+| 3D sharpness | 1x to 8x | Zakuro's | How many times the console's resolution the 3D is drawn at. Lower is faster. From the next start. |
+
+## Save states tab
+
+Nine slots. Loading one, saving over a used one, and Retry boss all ask first.
 
 ## Achievements
 
@@ -83,4 +142,4 @@ Sticker Star has no debug symbols to lean on, so the remaster reads two things:
 - **The music.** Zakuro records which game files are read; the battle, boss, victory and ending
   music each have their own file. This is how battles, wins, perfect wins and bosses are found.
 - **Memory.** Coins, HP, max HP and the current area (Decalburg, World 1-6) sit at fixed places in
-  the game's save data in memory.
+  the game's save data in memory; who's fighting comes from the game's own table of fighters.

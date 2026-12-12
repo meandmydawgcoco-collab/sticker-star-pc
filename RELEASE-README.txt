@@ -1,7 +1,9 @@
 Paper Mario: Sticker Star on PC (Remaster)  --  BRING YOUR OWN GAME
 ====================================================================
 
-BETA: not every feature has been tried by hand yet. Your saves are backed up automatically.
+Version 1.0. Found a bug? Please tell us (never attach game files or save states):
+  https://github.com/meandmydawgcoco-collab/sticker-star-pc/issues
+Your saves are backed up automatically at every start.
 
 This zip contains NO game files. You need your own decrypted copy of the game,
 dumped from your own 3DS with GodMode9.
@@ -14,7 +16,10 @@ dumped from your own 3DS with GodMode9.
 
 Controls: your controller works like the 3DS's buttons.
   Left stick click, playing .. Remaster menu: options, cheats, progress, display, save states
-  F2 (keyboard) .............. the same menu (arrows, Enter, Q/E for tabs, Esc to close)
+                               (D-pad or stick moves, A picks, B goes back, LB / RB change tabs)
+  F2 (keyboard) .............. the same menu (arrows, Enter, Esc goes back, Q / E change tabs)
+  LT / RT in battle .......... choose which enemy your sticker hits
+  Right stick up (or M) ...... mini map on / off; down (or N) its icon list; left / right zoom
   Esc or the Home button ..... Zakuro's menu
   F11 ........................ full screen on / off
 
@@ -22,9 +27,9 @@ To play the game exactly as it shipped: Remaster tab, Style, "Original game".
 
 TTYD-style pack (optional, bring your own download):
   powershell -ExecutionPolicy Bypass -File install-ttyd-pack.ps1 "C:\path\to\the-pack.zip"
-  It can be turned off in the Remaster tab (Texture pack, Mod: TTYD-style pack).
+  It can be turned off in the Remaster tab, Mods and randomizer.
 
-Other community mods (optional, bring your own download), each with its own row in the Remaster tab:
+Other community mods (optional, bring your own download), each with its own row in Remaster, Mods and randomizer:
   powershell -ExecutionPolicy Bypass -File install-mod.ps1 "C:\path\to\mod.zip" boss-defense
   powershell -ExecutionPolicy Bypass -File install-mod.ps1 "C:\path\to\mod.rar" skippable-dialogue
   powershell -ExecutionPolicy Bypass -File install-mod.ps1 "C:\path\to\mod.zip" skip-intro

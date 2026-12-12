@@ -1,0 +1,49 @@
+name: Bug report
+description: Something broke, looks wrong, or doesn't do what the menu says
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping! **Please don't attach any game files**: no ROMs or CIAs, no game data, no recompiled
+        `.dll`, and no Zakuro save states (`.state` files hold a copy of the game's memory). Your words, a screenshot or
+        video, and `zakuro.log` are what helps.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead?
+    validations: { required: true }
+  - type: input
+    id: where
+    attributes:
+      label: Where in the game?
+      placeholder: "World 3-2 The Bafflewood, second room, fighting two Ninjis"
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen again?
+      placeholder: "1. Use a Hammer sticker  2. Tap A as the enemy attacks  3. ..."
+  - type: dropdown
+    id: original
+    attributes:
+      label: Does it also happen with Style set to "Original game"?
+      description: Left stick click (or F2), Remaster tab, Style. This tells us if it's the remaster or the emulator.
+      options: ["Yes", "No", "Haven't tried"]
+    validations: { required: true }
+  - type: input
+    id: pc
+    attributes:
+      label: Your PC
+      placeholder: "ROG Ally / RTX 3060, Windows 11"
+  - type: input
+    id: version
+    attributes:
+      label: Version, and game region
+      placeholder: "v1.0.0, European"
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "Drag in `zakuro.log` from `%APPDATA%\\zakuro` (right after it happened, before starting the game again). Check it for your user name first if you mind that."

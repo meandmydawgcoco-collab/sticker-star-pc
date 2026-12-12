@@ -5,7 +5,27 @@ without a window, driven by scripts, with screenshots and memory reads checked a
 is marked PASS was actually seen working.** Things that were only written, or only tested with a
 simulated battle, say so.
 
-## Passed
+## Version 1.0
+
+Run with a save that has everything in it, warped from level to level.
+
+| What | How it was checked | Result |
+| --- | --- | --- |
+| Every level opens | All 40 levels and towns warped into from the title screen and walked into, then 150 different rooms entered through their doors | PASS, no crash |
+| Battles all over the game | Mario put on one enemy of each kind in the levels' rooms, with Choose target, Enemy HP, timed block, block cue, slow motion and Very hard on together: 83 battles against 31 kinds of enemies | PASS, no crash |
+| Finding the enemies | The remaster used to search 32 MB of memory for who's fighting (54 to 72 ms each time, felt as a stutter) and missed most enemies past Goombas, so Difficulty and counters did nothing to them. It now reads the game's own table of fighters. Compared in every battle above: the same wherever the old search found them, and it finds all the others (Koopas, Spinies, Pokeys, flying ones...) | FIXED, PASS |
+| Difficulty applied once | The short gap between a battle's opening tune and its music counted as a second battle, so Hard and Very hard were applied twice (a 5 HP Goomba got 20). Now 10, and the game's own HP total agrees | FIXED, PASS |
+| What's left to find | With the complete save: 41 of 41 Comet Pieces, 13 of 13 hearts | PASS |
+| Giving stickers | Asked first every time; "no" gives nothing, "yes" with 3 gives 3, sets give what they say | PASS |
+| Level names in Warp | Compared with the names the game's own map shows; 10 of them in Worlds 3 and 4 were numbered wrong | FIXED, PASS |
+| Back to the room's entrance | Walked through a door, on, and back: he lands inside the door, not on it (the first version put him on the door, which took him out again) | PASS |
+| The new menu | Every page opened through scripts and looked at as pictures; pages, going back, questions and held directions have unit tests Then in the real window with key presses: a sticker given after the question, the game waiting behind the menu, a held Enter not answering by itself | PASS |
+| Enemy HP | In the real window, in a battle: under the name tag, both Goombas right | PASS |
+| Mini map | Compared in every room above; enemies leave it when beaten, used ? Blocks too | PASS (dragging and the right stick not tried in the window) |
+| Time the remaster takes | Measured over 1800 frames: about 0.15 ms a frame exploring with the mini map on, 0.05 ms in battle (a frame is 16.7 ms). The map itself draws in 0.03 ms | PASS |
+| Unit tests | `cargo test --release -p zakuro` | PASS, 94 of 94 |
+
+## Passed in earlier versions
 
 | What | How it was checked | Result |
 | --- | --- | --- |
@@ -62,17 +82,17 @@ simulated battle, say so.
 
 ## Not tested yet
 
-- **Boss battles, battle speed and level-ups in a real fight.** One normal battle was fought for real;
-  bosses were only simulated.
-- **Counter against other enemies.** It was tried on Goombas; for an enemy it can't find, the block
-  still works and the counter just doesn't happen.
-- **Rumble strength** on the Ally: the commands go through, but nobody has felt it yet.
-- **Slow motion's sound** may crackle at half speed.
-- **Difficulty and the counter on enemies other than Goombas** (bosses especially).
-- **Jump & Hammer never run out** in a real save that has used them all up (tested on edited saves only).
-- **The menu on screen.** It was tested through scripts; nobody has looked at it in the window yet.
-- **Autosave timing** over a long session.
-- **World 2-6 achievements**: the area names come from the game's files, not from playing there.
+- **The whole game from start to finish.** Levels were opened one by one with a complete save; nobody has played
+  the story through on this yet.
+- **Boss battles for real.** Bosses were only simulated, except the Bowser Jr. battle the block cue was tried in.
+- **The new menu with a real controller**, and dragging the mini map: the window was checked with key presses only.
+- **Paperize**: the paper sheet showed garbage for one player in v0.1.0. There's a likely fix since v0.2.0, but it never
+  happened in tests, so it isn't confirmed.
+- **A crash in battle after using a hammer** (one report, v0.1.0) was never seen again, so its cause isn't known.
+- **The end-of-battle banner** after a perfect win.
+- **Rumble strength**, and **slow motion's sound** at half speed.
+- **Autosave** over a long session, and other PCs than the one this was made on.
+- **World 2-6 achievements** by playing there.
 
 ## Known issues
 

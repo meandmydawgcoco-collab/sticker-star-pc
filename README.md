@@ -1,12 +1,15 @@
 # sticker-star-pc
 
 **Paper Mario: Sticker Star** (Nintendo 3DS) running natively on **Windows**, with an optional
-**Remaster** layer: battle rewards, level-ups, boss retry, autosave, fast text, a cheat menu and
-achievements. Built and tested with the European version.
+**Remaster** layer: a live mini map, choose-your-target battles, timed blocks, battle rewards, level-ups, boss
+retry, autosave, a cheat menu, a list of what's left to find, and achievements. Built and tested with the
+European version.
 
-> **Beta.** It plays, but not every feature has been tried by hand yet, and one crash in battle
-> hasn't been tracked down. Back up your saves (the Remaster does it for you) and report problems
-> in the issues.
+> **Version 1.0: bug hunters wanted!** Everything planned is in. All 40 levels were opened with a complete save
+> and dozens of battles fought by automated tests without a crash, but nobody has played the whole game start to
+> finish on it yet. If something breaks or looks off, please
+> [open an issue](https://github.com/meandmydawgcoco-collab/sticker-star-pc/issues/new/choose). Your saves are
+> backed up at every start.
 
 > ## 🎮 BRING YOUR OWN GAME
 >
@@ -19,26 +22,35 @@ achievements. Built and tested with the European version.
 
 ## The original game is always one setting away
 
-Hold **X** while playing (or press **F2**), open the **Remaster** tab and set **Style** to
+**Click the left stick** while playing (or press **F2**), open the **Remaster** tab and set **Style** to
 **Original game**. Every change turns off and the game plays exactly as it shipped. Mods can be
 switched off there too.
 
 ## What it adds
 
-- **Battle rewards**: bonus coins for each win, more for win streaks, perfect wins and bosses.
-- **Heal after battle** and optional **level-ups** (more max HP as you win).
+**Exploring**
+- **Live mini map**: the room's real floor plan, with Mario, enemies, ? Blocks, stickers, hidden blocks, exits and more
+  as they are right now. Flick the right stick up (or press M) to show or hide it.
+- **What's left to find**: Comet Pieces and HP-Up Hearts per level, counted from your own save.
+- **Stuck? Back to the room's entrance**, for when Mario's caught somewhere.
+- **Widescreen** that shows more of the world instead of stretching it, and a **one-screen layout**.
+
+**Battles**
+- **Choose target** with LT / RT, **Enemy HP** for each enemy, **timed block and counter** with a cue to learn the timing.
+- **Run away** by mashing A, **Difficulty** (Hard / Very hard), **battle speed**, **slow motion**, **controller rumble**.
 - **Boss checkpoint**: retry a boss from the moment it started.
-- **Skip the intro**: start a new game in the fixed Decalburg with 15 starter stickers.
-- **Timed block and counter**: tap A as a hit lands to block it ("Blocked!"), or hit back ("Countered!").
-- **Sticker drops** after wins, and **Jump & Hammer never run out**.
-- **Widescreen** that shows more of the world instead of stretching it, and a **one-screen layout** with the album as a panel in battle.
-- **Give back Jumps & Hammers after battle**, **Difficulty** (Hard / Very hard), **battle slow motion** and **controller rumble**.
+
+**Rewards and stickers**
+- **Bonus coins** for wins, streaks and perfect wins, **heal after battle**, **sticker drops**, optional **level-ups**.
+- **Basic Jumps and Hammers come back**, so you never run dry. A **sticker randomizer** for a second run.
+
+**Comfort**
+- One tidy menu with pages, which pauses the game. **Autosave**, save **backups**, **fast text**, **game speed**,
+  **skip the intro**.
 - A **Journal** with Thing sticker hints for every boss and spot, all HP-Up Hearts and secret doors.
-- **Battle speed**, **game speed** and **fast text**.
-- **Autosave** save states and automatic **backups** of your save files.
-- **Cheat menu** (off by default; pauses achievements while on).
-- **16 achievements** and a **statistics** page, with [RecompLauncher](https://recomplauncher.com) support.
-- **Mods on/off**: a texture pack and game file mods (like the TTYD-style pack) can be toggled in game.
+- **Cheats** (off by default): give yourself any sticker, warp to any level, infinite HP and more. It asks first.
+- **16 achievements** and **statistics**, with [RecompLauncher](https://recomplauncher.com) support.
+- **Mods on/off** in game: texture packs and game file mods (like the TTYD-style pack).
 
 Full list: [docs/FEATURES.md](docs/FEATURES.md). What players asked for and why:
 [docs/RESEARCH.md](docs/RESEARCH.md). What was tested and what wasn't:
@@ -82,7 +94,15 @@ powershell -ExecutionPolicy Bypass -File scripts\build-zakuro.ps1
 
 `scripts\make-release.ps1` builds the release zip. The remaster code is in the patch:
 `crates/zakuro/src/qol/` is the reusable part (options, achievements, RecompLauncher link, file
-tracking, presets), `crates/zakuro/src/games/sticker_star.rs` is everything about this game.
+tracking, presets), `crates/zakuro/src/games/sticker_star.rs` and `star_map.rs` are everything about this game. The mini
+map's icons are drawn from plain shapes by `scripts/make_map_icons.py`.
+
+## Help test it
+
+Play it, try odd things, and tell us what breaks. Especially useful: whole worlds played through, boss battles, long
+sessions, other PCs and graphics cards, and the items under "Not tested yet" in
+[docs/TESTING.md](docs/TESTING.md). Please never attach game files or save states to an issue; a description, a
+screenshot and `zakuro.log` (in `%APPDATA%\zakuro`) are enough.
 
 ## Credits
 

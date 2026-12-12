@@ -1,6 +1,6 @@
 # Builds the release zip: the patched zakuro.exe, PlayStickerStar.exe and the licenses. NO game files.
-#   powershell -ExecutionPolicy Bypass -File scripts\make-release.ps1 0.1.0
-param([string]$Version = '0.1.0')
+#   powershell -ExecutionPolicy Bypass -File scripts\make-release.ps1 1.0.0
+param([string]$Version = '1.0.0')
 $ErrorActionPreference = 'Continue'
 $repo = Split-Path -Parent $PSScriptRoot
 # the builder's own folders stay out of the exes (panic messages and debug info name source files)
