@@ -27,4 +27,7 @@ Copy-Item (Join-Path $repo 'scripts\install-ttyd-pack.ps1') $out
 Copy-Item (Join-Path $repo 'scripts\install-mod.ps1') $out
 Copy-Item (Join-Path $repo 'RELEASE-README.txt') (Join-Path $out 'README.txt')
 Compress-Archive -Path "$out\*" -DestinationPath (Join-Path $repo "dist\$name.zip") -Force
-Write-Output "Made dist\$name.zip (version $Version)"
+# the same zip under the name the first releases had: RecompLauncher finds the Windows download by it, so keep it in every release
+$known = "sticker-star-pc-v$Version-windows-x64.zip"
+Copy-Item (Join-Path $repo "dist\$name.zip") (Join-Path $repo "dist\$known") -Force
+Write-Output "Made dist\$name.zip and dist\$known"

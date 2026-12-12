@@ -116,7 +116,9 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: ${{ matrix.name }}
-          path: dist/Play-Sticker-Star-*.*
+          path: |
+            dist/Play-Sticker-Star-*.*
+            dist/sticker-star-pc-v${{ steps.version.outputs.version }}-windows-x64.zip
           if-no-files-found: error
 
   android:
