@@ -1358,20 +1358,21 @@ index d454dc0..2158dc9 100644
      /// and a link back up doesn't get gone round
      #[test]
 diff --git a/crates/zakuro-gpu/src/raster/hardware.rs b/crates/zakuro-gpu/src/raster/hardware.rs
-index 617c3c5..44256c1 100644
+index 617c3c5..f58410a 100644
 --- a/crates/zakuro-gpu/src/raster/hardware.rs
 +++ b/crates/zakuro-gpu/src/raster/hardware.rs
-@@ -37,6 +37,9 @@ use hasher::{QuickMap, QuickSet};
+@@ -37,6 +37,10 @@ use hasher::{QuickMap, QuickSet};
  
  mod hasher;
  
-+/// where the console's main memory starts (physical), what's below is VRAM and the like
-+const FCRAM_START: u32 = 0x2000_0000;
++/// VRAM as the title addresses it (the transfers come w/ those addresses): a picture made anywhere else is in main memory
++const VRAM_START: u32 = 0x1F00_0000;
++const VRAM_END: u32 = 0x1F60_0000;
 +
  const SHADE_SPIRV: &[u8] = include_bytes!("../../shaders/shade.vert.spv");
  const VERTEX_SPIRV: &[u8] = include_bytes!("../../shaders/raster.vert.spv");
  const FRAGMENT_SPIRV: &[u8] = include_bytes!("../../shaders/raster.frag.spv");
-@@ -392,6 +395,8 @@ struct Buffer {
+@@ -392,6 +396,8 @@ struct Buffer {
      mapped: *mut u8,
      /// the host's view needs invalidating b4 it reads what the GPU wrote
      incoherent: bool,
@@ -1380,7 +1381,7 @@ index 617c3c5..44256c1 100644
  }
  
  struct Image {
-@@ -1483,13 +1488,197 @@ fn compile_pipeline(
+@@ -1483,13 +1489,197 @@ fn compile_pipeline(
          .map_err(|(_, error)| format!("could not create a pipeline, {error}"))
  }
  
@@ -1579,7 +1580,7 @@ index 617c3c5..44256c1 100644
      queue: vk::Queue,
      memory_types: vk::PhysicalDeviceMemoryProperties,
      uniform_alignment: u64,
-@@ -1653,7 +1842,7 @@ impl Hardware {
+@@ -1653,7 +1843,7 @@ impl Hardware {
          // safe bc the physical device came from this instance
          let properties = unsafe { instance.get_physical_device_properties(physical) };
          let name = properties.device_name_as_c_str().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1588,7 +1589,7 @@ index 617c3c5..44256c1 100644
  
          // safe bc everything below is made from the device just created, w/ create infos that live as long as each call
          unsafe {
-@@ -1699,7 +1888,7 @@ impl Hardware {
+@@ -1699,7 +1889,7 @@ impl Hardware {
              let set_layout = device
                  .create_descriptor_set_layout(
                      &vk::DescriptorSetLayoutCreateInfo::default()
@@ -1597,7 +1598,7 @@ index 617c3c5..44256c1 100644
                          .bindings(&bindings),
                      None,
                  )
-@@ -1708,6 +1897,7 @@ impl Hardware {
+@@ -1708,6 +1898,7 @@ impl Hardware {
              let layout = device
                  .create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&set_layouts), None)
                  .map_err(vk_error("create a pipeline layout"))?;
@@ -1605,7 +1606,7 @@ index 617c3c5..44256c1 100644
              let module = |spirv: &[u8]| -> Result<vk::ShaderModule, String> {
                  let words = ash::util::read_spv(&mut Cursor::new(spirv)).map_err(|e| e.to_string())?;
                  device
-@@ -1725,6 +1915,7 @@ impl Hardware {
+@@ -1725,6 +1916,7 @@ impl Hardware {
                  size: 0,
                  mapped: std::ptr::null_mut(),
                  incoherent: false,
@@ -1613,7 +1614,7 @@ index 617c3c5..44256c1 100644
              };
              let depth_format = depth_format(&instance, physical).ok_or("the GPU can't draw into a depth and stencil format")?;
              if depth_format == FLOAT_DEPTH_FORMAT {
-@@ -1965,7 +2156,8 @@ impl Hardware {
+@@ -1965,7 +2157,8 @@ impl Hardware {
                  }
              };
              let incoherent = !flags.contains(vk::MemoryPropertyFlags::HOST_COHERENT);
@@ -1623,7 +1624,7 @@ index 617c3c5..44256c1 100644
          }
      }
  
-@@ -2092,6 +2284,7 @@ impl Hardware {
+@@ -2092,6 +2285,7 @@ impl Hardware {
              self.recording = true;
              self.set = Set::default();
              self.pushed = [None; BINDINGS];
@@ -1631,7 +1632,7 @@ index 617c3c5..44256c1 100644
              self.start_timing()?;
              // the batch b4 may still be running
              self.unfenced = true;
-@@ -2494,7 +2687,7 @@ impl Hardware {
+@@ -2494,7 +2688,7 @@ impl Hardware {
          let row = self.surfaces[index].row_bytes();
          let (from, to) = rows.map_or((addr, size), |(start, end)| (addr + start * row, (end - start) * row));
          let others: Vec<usize> = (0..self.surfaces.len())
@@ -1640,7 +1641,7 @@ index 617c3c5..44256c1 100644
              .collect();
          if !others.is_empty() {
              self.write_back(memory, others)?;
-@@ -2534,6 +2727,44 @@ impl Hardware {
+@@ -2534,6 +2728,44 @@ impl Hardware {
          Ok(index)
      }
  
@@ -1685,7 +1686,7 @@ index 617c3c5..44256c1 100644
      /// the GPU drew rows of a surface that other surfaces over the same memory hold older,
      /// the next use of one looks at memory again after what this one drew gets written back
      /// the other buffer of the same draw is left alone, titles pack color and depth next to each other
-@@ -2544,7 +2775,7 @@ impl Hardware {
+@@ -2544,7 +2776,7 @@ impl Hardware {
          let (start, end) = (start / 8 * 8, end.div_ceil(8).saturating_mul(8).min(s.height));
          let (addr, len) = (s.addr + start * row, end.saturating_sub(start) * row);
          for i in 0..self.surfaces.len() {
@@ -1694,7 +1695,7 @@ index 617c3c5..44256c1 100644
                  self.surfaces[i].checked = false;
              }
          }
-@@ -3055,6 +3286,10 @@ impl Hardware {
+@@ -3055,6 +3287,10 @@ impl Hardware {
      fn cached(&mut self, key: PipelineKey) -> Option<vk::Pipeline> {
          let modules = [self.vertex_module(key.vertex), fragment_module(self.fragment_modules(), &key)];
          let started = std::time::Instant::now();
@@ -1705,7 +1706,7 @@ index 617c3c5..44256c1 100644
          let flags = vk::PipelineCreateFlags::FAIL_ON_PIPELINE_COMPILE_REQUIRED;
          let pipeline = compile_pipeline(&self.device, self.pipeline_cache, self.layout, modules, &key, flags, self.dynamic, self.depth_format).ok()?;
          log::debug!(
-@@ -4181,7 +4416,7 @@ impl Hardware {
+@@ -4181,7 +4417,7 @@ impl Hardware {
                  }
              }
              if !writes.is_empty() {
@@ -1714,7 +1715,7 @@ index 617c3c5..44256c1 100644
              }
              self.draws += 1;
              match vertex_infos {
-@@ -4344,6 +4579,9 @@ impl Hardware {
+@@ -4344,6 +4580,9 @@ impl Hardware {
          let (source, target) = loop {
              // the rows it reads, what's drawn over the rest stays on the GPU
              let source = self.surface_rows(memory, addr, input_size, input_kind, tiled, Some((row, row + rows)))?;
@@ -1724,20 +1725,21 @@ index 617c3c5..44256c1 100644
              let target = self.surface(memory, t.output, output_size, output_kind, t.output_tiled)?;
              if self.surfaces[source].checked && self.surfaces[target].checked {
                  break (source, target);
-@@ -4400,6 +4638,12 @@ impl Hardware {
+@@ -4400,6 +4639,13 @@ impl Hardware {
              self.upright_image(target, true)?;
          }
          self.submit()?;
 +        // a picture made a texture in main memory (Sticker Star's Paperize snapshot of the screen): the title may
 +        // draw w/ it right away, from memory, so it's written back now; left to arrive later, the first draws
 +        // showed what was there b4 (another place's snapshot, or garbage)
-+        if t.output_tiled && t.output >= FCRAM_START {
++        // (addresses here are the title's own, FCRAM's linear heap starts at 0x14000000 there, VRAM at 0x1F000000)
++        if t.output_tiled && !(VRAM_START..VRAM_END).contains(&t.output) {
 +            self.write_back(memory, vec![target])?;
 +        }
          Ok(true)
      }
  
-@@ -4542,7 +4786,7 @@ impl Hardware {
+@@ -4542,7 +4788,7 @@ impl Hardware {
          // safe bc we're recording, outside rendering, on images in the general layout made for storage
          unsafe {
              self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
@@ -1746,7 +1748,7 @@ index 617c3c5..44256c1 100644
              self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &bytes);
              self.unfenced = true;
              self.device.cmd_dispatch(self.commands, size.0.div_ceil(8), size.1.div_ceil(8), 1);
-@@ -4790,7 +5034,7 @@ impl Hardware {
+@@ -4790,7 +5036,7 @@ impl Hardware {
              self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, samples, &regions);
              self.barrier();
              self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
@@ -1755,7 +1757,7 @@ index 617c3c5..44256c1 100644
              self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
              self.unfenced = true;
              self.device.cmd_dispatch(self.commands, texture_width.div_ceil(8), texture_height.div_ceil(8), 1);
-@@ -4878,7 +5122,7 @@ impl Hardware {
+@@ -4878,7 +5124,7 @@ impl Hardware {
          // the host only reads it once this batch is done
          unsafe {
              self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
@@ -1764,7 +1766,7 @@ index 617c3c5..44256c1 100644
              self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
              self.unfenced = true;
              self.device.cmd_dispatch(self.commands, width.div_ceil(8), height.div_ceil(8), 1);
-@@ -4939,7 +5183,7 @@ impl Hardware {
+@@ -4939,7 +5185,7 @@ impl Hardware {
          // the presenter only reads the target in a later submission, behind a barrier of its own
          unsafe {
              self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
@@ -1773,7 +1775,7 @@ index 617c3c5..44256c1 100644
              self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
              self.unfenced = true;
              self.device.cmd_dispatch(self.commands, width.div_ceil(8), height.div_ceil(8), 1);
-@@ -5177,7 +5421,7 @@ impl Hardware {
+@@ -5177,7 +5423,7 @@ impl Hardware {
      }
  
      /// a compute pipeline running spirv, w/ a pushed descriptor per binding and push constants of push bytes
@@ -1782,7 +1784,7 @@ index 617c3c5..44256c1 100644
          // safe bc it's plain object creation on our device, w/ create infos that live as long as each call
          unsafe {
              let words = ash::util::read_spv(&mut Cursor::new(spirv)).map_err(|e| e.to_string())?;
-@@ -5200,7 +5444,7 @@ impl Hardware {
+@@ -5200,7 +5446,7 @@ impl Hardware {
                  .device
                  .create_descriptor_set_layout(
                      &vk::DescriptorSetLayoutCreateInfo::default()
@@ -1791,7 +1793,7 @@ index 617c3c5..44256c1 100644
                          .bindings(&bindings),
                      None,
                  )
-@@ -5214,6 +5458,7 @@ impl Hardware {
+@@ -5214,6 +5460,7 @@ impl Hardware {
                      None,
                  )
                  .map_err(vk_error("create a pipeline layout"))?;
@@ -1799,7 +1801,7 @@ index 617c3c5..44256c1 100644
              let stage = vk::PipelineShaderStageCreateInfo::default()
                  .stage(vk::ShaderStageFlags::COMPUTE)
                  .module(shader)
-@@ -5416,6 +5661,7 @@ impl Hardware {
+@@ -5416,6 +5663,7 @@ impl Hardware {
                  .reset_command_buffer(frame.commands, vk::CommandBufferResetFlags::empty())
                  .map_err(vk_error("reset a command buffer"))?;
          }
@@ -1807,7 +1809,7 @@ index 617c3c5..44256c1 100644
          let batch = frame.pending.take();
          self.add_times(frame.commands)?;
          self.free.push(frame);
-@@ -5439,6 +5685,7 @@ impl Hardware {
+@@ -5439,6 +5687,7 @@ impl Hardware {
  
      /// writes the given surfaces back to guest memory, from their captures when those still hold them,
      /// otherwise running the batch and reading them back
@@ -1815,7 +1817,7 @@ index 617c3c5..44256c1 100644
      fn write_back<M: GpuMemory>(&mut self, memory: &mut M, dirty: Vec<usize>) -> Result<(), String> {
          self.mark(Work::Download, false);
          let (captured, others): (Vec<usize>, Vec<usize>) =
-@@ -5460,13 +5707,20 @@ impl Hardware {
+@@ -5460,13 +5709,20 @@ impl Hardware {
              }
              // safe bc the batch that filled the buffer is done, and nothing writes it again b4 this returns
              let data = unsafe { std::slice::from_raw_parts(buffer.mapped, buffer.size as usize) };
@@ -1837,7 +1839,7 @@ index 617c3c5..44256c1 100644
          self.begin()?;
          self.end_rendering();
  
-@@ -5539,16 +5793,19 @@ impl Hardware {
+@@ -5539,16 +5795,19 @@ impl Hardware {
  
          self.submit()?;
          self.wait()?;
@@ -1858,7 +1860,7 @@ index 617c3c5..44256c1 100644
              match factor(&self.surfaces[i]) {
                  1 => self.store(memory, i, data),
                  n => {
-@@ -5558,6 +5815,10 @@ impl Hardware {
+@@ -5558,6 +5817,10 @@ impl Hardware {
                  }
              }
          }
@@ -1869,7 +1871,7 @@ index 617c3c5..44256c1 100644
          Ok(())
      }
  
-@@ -5743,6 +6004,7 @@ impl Drop for Hardware {
+@@ -5743,6 +6006,7 @@ impl Drop for Hardware {
                  self.device.destroy_shader_module(module, None);
              }
              self.device.destroy_pipeline_layout(self.layout, None);
@@ -1877,7 +1879,7 @@ index 617c3c5..44256c1 100644
              self.device.destroy_descriptor_set_layout(self.set_layout, None);
              self.device.destroy_fence(self.fence, None);
              for frame in self.free.iter().chain(&self.in_flight) {
-@@ -5854,11 +6116,52 @@ fn renders_on(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
+@@ -5854,11 +6118,52 @@ fn renders_on(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
              instance.enumerate_device_extension_properties(device).unwrap_or_default(),
          )
      };
@@ -1935,7 +1937,7 @@ index 617c3c5..44256c1 100644
  }
  
  /// the format a GPU draws depth buffers into, DEPTH_FORMAT (the console's 24 bits) or where it can't, FLOAT_DEPTH_FORMAT
-@@ -5896,7 +6199,24 @@ pub(crate) fn render_device(
+@@ -5896,7 +6201,24 @@ pub(crate) fn render_device(
  ) -> Result<SharedDevice, String> {
      let priorities = [1.0];
      let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
@@ -1961,7 +1963,7 @@ index 617c3c5..44256c1 100644
      extensions.extend_from_slice(extra);
      extensions.extend(crate::instance::portability_subset(instance, physical).map(std::ffi::CStr::as_ptr));
      // safe bc the physical device came from this instance
-@@ -5929,8 +6249,15 @@ pub(crate) fn render_device(
+@@ -5929,8 +6251,15 @@ pub(crate) fn render_device(
      let mut info = vk::DeviceCreateInfo::default()
          .queue_create_infos(&queues)
          .enabled_extension_names(&extensions)
@@ -1979,7 +1981,7 @@ index 617c3c5..44256c1 100644
      if dynamic.blend {
          info = info.push_next(&mut blend_state);
      }
-@@ -5939,10 +6266,11 @@ pub(crate) fn render_device(
+@@ -5939,10 +6268,11 @@ pub(crate) fn render_device(
      }
      // safe bc the caller checked the device has all of this
      let device = unsafe { instance.create_device(physical, &info, None) }.map_err(vk_error("create a device"))?;
@@ -1992,7 +1994,7 @@ index 617c3c5..44256c1 100644
  }
  
  /// which of the blend state the device lets draws set as they go, none w/ ZAKURO_STATIC_BLEND set, to compare the two
-@@ -6015,7 +6343,7 @@ fn pick(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32), String> {
+@@ -6015,7 +6345,7 @@ fn pick(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32), String> {
          }
      }
      best.map(|(_, device, family)| (device, family))
