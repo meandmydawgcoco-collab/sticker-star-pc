@@ -5489,10 +5489,10 @@ index 0000000..567a4a9
 +}
 diff --git a/crates/zakuro/src/games/sticker_star.rs b/crates/zakuro/src/games/sticker_star.rs
 new file mode 100644
-index 0000000..c509059
+index 0000000..b7d93b5
 --- /dev/null
 +++ b/crates/zakuro/src/games/sticker_star.rs
-@@ -0,0 +1,3147 @@
+@@ -0,0 +1,3178 @@
 +//! Paper Mario: Sticker Star (Europe, 00040000000A5F00), the remaster's own part for it
 +//!
 +//! where things are: in the save data, the same 9904 bytes as a pm4_N.bin save file, kept in memory while playing.
@@ -6223,14 +6223,18 @@ index 0000000..c509059
 +// the timed block: a single A press in the last frames before a hit, seen as the save's HP going down in battle
 +
 +/// how many frames before the hit the press (of A, B on an Xbox pad) can be for a counter: the game's own guard
-+/// takes a press 4 to 15 frames before the HP goes down, the counter 4 to 16 (a fifth of a second), holding
-+/// it on after counts the same. a later or earlier press is the game's own block, or none
-+const BLOCK_WINDOW: i64 = 16;
-+const BLOCK_LATEST: i64 = 4;
++/// takes a press 4 to 15 frames before the HP goes down; ours takes one from the moment the block cue starts
++/// (CUE_AHEAD) with a little to spare, up to the hit itself, and BLOCK_LATE frames after it. holding it on
++/// after counts the same
++const BLOCK_WINDOW: i64 = 24;
++const BLOCK_LATEST: i64 = 0;
 +/// and no other press this long before it (no mashing)
 +const BLOCK_CLEAN: i64 = 30;
 +/// how long a block keeps the HP up, past the game's count down
 +const BLOCK_HOLD: i64 = 45;
++/// a press this many frames after the hit lands still blocks it (the HP comes back): a screen or pad that
++/// shows the hit a few frames late must not make the block impossible
++const BLOCK_LATE: i64 = 6;
 +
 +/// in battle Mario and each enemy are records of [class][id][attack][HP][max HP], 4 bytes each, after 16 zero
 +/// bytes, in the heap; the class says which is which (EU 1.0's)
@@ -6285,15 +6289,32 @@ index 0000000..c509059
 +            remaster.scratch.insert("battle_hp", held);
 +            return;
 +        }
++        log::info!("sticker star: block over, HP {} (kept at {held})", word(system, HP));
 +        remaster.scratch.remove("block_until");
 +        remaster.scratch.remove("block_hp");
 +        remaster.scratch.remove("block_unit");
 +    }
 +    let hp = word(system, HP) as i64;
 +    let last_hp = remaster.scratch.insert("battle_hp", hp).unwrap_or(hp);
++    if let Some(&missed) = remaster.scratch.get("late_hit") {
++        if facts.battle == 0 || frame - missed > BLOCK_LATE {
++            remaster.scratch.remove("late_hit");
++        } else if a_now && !a_before && mode != 0 {
++            let before = remaster.scratch.get("a_pressed_before").copied().unwrap_or(i64::MIN / 2);
++            if frame - before >= BLOCK_CLEAN {
++                remaster.scratch.remove("late_hit");
++                let (was, damage) = (remaster.scratch["late_hp"], remaster.scratch["late_damage"] as u32);
++                block(remaster, system, mode, frame, was, damage);
++                return;
++            }
++        }
++    }
 +    if facts.battle == 0 || hp >= last_hp || last_hp > 999 {
 +        return;
 +    }
++    // the first frame of a hit (the game then counts it down a point a frame)
++    let fresh = !remaster.scratch.contains_key("late_hit") && frame - remaster.scratch.get("hit_seen").copied().unwrap_or(i64::MIN / 2) > 1;
++    remaster.scratch.insert("hit_seen", frame);
 +    cue_learn(remaster, frame);
 +    if mode == 0 {
 +        hit_harder(remaster, system, frame, hp);
@@ -6302,12 +6323,22 @@ index 0000000..c509059
 +    let pressed = remaster.scratch.get("a_pressed").copied().unwrap_or(i64::MIN / 2);
 +    let before = remaster.scratch.get("a_pressed_before").copied().unwrap_or(i64::MIN / 2);
 +    if frame - pressed > BLOCK_WINDOW || frame - pressed < BLOCK_LATEST || pressed - before < BLOCK_CLEAN {
++        if fresh {
++            // not pressed yet: a press in the next few frames still counts
++            remaster.scratch.insert("late_hit", frame);
++            remaster.scratch.insert("late_hp", last_hp);
++            remaster.scratch.insert("late_damage", last_hp - hp);
++        }
 +        hit_harder(remaster, system, frame, hp);
 +        return;
 +    }
 +    // the game takes the hit a point at a time: what's left of it comes over the next frames, the attacker's
 +    // attack says how much it'll be
-+    let damage = (last_hp - hp) as u32;
++    block(remaster, system, mode, frame, last_hp, (last_hp - hp) as u32);
++}
++
++/// Mario takes no damage from the hit that took him from last_hp, and with counter on the attacker takes some back
++fn block(remaster: &mut Remaster, system: &mut System, mode: i64, frame: i64, last_hp: i64, damage: u32) {
 +    let found = units(system);
 +    let Some(mario) = found.iter().find(|unit| unit.class == MARIO_UNIT && unit.max == word(system, MAX_HP)) else {
 +        log::warn!("sticker star: a block, but Mario's battle record wasn't found");
