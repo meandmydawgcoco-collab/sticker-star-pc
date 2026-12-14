@@ -1278,7 +1278,7 @@ index 2b4a1e9..1413efa 100644
              self.prepare_shaders();
              let handed = raster::hand_out(
 diff --git a/crates/zakuro-gpu/src/pack.rs b/crates/zakuro-gpu/src/pack.rs
-index d454dc0..2158dc9 100644
+index d454dc0..fc9ddef 100644
 --- a/crates/zakuro-gpu/src/pack.rs
 +++ b/crates/zakuro-gpu/src/pack.rs
 @@ -69,12 +69,30 @@ const MAX_SIZE: u32 = 8192;
@@ -1312,12 +1312,19 @@ index d454dc0..2158dc9 100644
          // the pack.json at the top, or for a pack put in w/ the folders around it (like its title id's) the one nearest the top
          let top = dir.join("pack.json");
          let nested = files.iter().filter(|path| path.file_name().is_some_and(|name| name == "pack.json")).min_by_key(|path| path.components().count());
-@@ -132,7 +150,15 @@ impl Pack {
+@@ -132,7 +150,22 @@ impl Pack {
              Hashing::Bytes => Hashing::Rows,
              Hashing::Rows => Hashing::Bytes,
          };
 -        [self.hashing, other].into_iter().find_map(|hashing| self.materials.get(&hash(hashing, data, format, width, height, rows)?).cloned())
 +        let found = [self.hashing, other].into_iter().find_map(|hashing| self.materials.get(&hash(hashing, data, format, width, height, rows)?).cloned());
++        // ZAKURO_PACK_HITS=1: each picture's file the first time it replaces a texture, to tell what a pack changes
++        if let Some(material) = found.as_ref().filter(|_| std::env::var_os("ZAKURO_PACK_HITS").is_some()) {
++            static SEEN: std::sync::Mutex<Option<HashSet<u64>>> = std::sync::Mutex::new(None);
++            if SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(material.hash) {
++                log::info!("texture pack: {} for a {format:?} {width}x{height} texture", material.path.display());
++            }
++        }
 +        if found.is_some() {
 +            static HITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 +            let hits = HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -1329,7 +1336,7 @@ index d454dc0..2158dc9 100644
      }
  }
  
-@@ -847,6 +873,27 @@ mod tests {
+@@ -847,6 +880,27 @@ mod tests {
          assert!(Pack::open(&dir).is_none());
      }
  
@@ -5491,10 +5498,10 @@ index 0000000..567a4a9
 +}
 diff --git a/crates/zakuro/src/games/sticker_star.rs b/crates/zakuro/src/games/sticker_star.rs
 new file mode 100644
-index 0000000..b7d93b5
+index 0000000..d4467fa
 --- /dev/null
 +++ b/crates/zakuro/src/games/sticker_star.rs
-@@ -0,0 +1,3178 @@
+@@ -0,0 +1,3456 @@
 +//! Paper Mario: Sticker Star (Europe, 00040000000A5F00), the remaster's own part for it
 +//!
 +//! where things are: in the save data, the same 9904 bytes as a pm4_N.bin save file, kept in memory while playing.
@@ -6118,7 +6125,7 @@ index 0000000..b7d93b5
 +    clock.lap("hard_mode");
 +    timed_block(remaster, system, facts);
 +    clock.lap("timed_block");
-+    pack_notices(remaster);
++    pack_notices(remaster, system);
 +    clock.lap("pack_notices");
 +    run_mash(remaster, system, facts);
 +    clock.lap("run_mash");
@@ -6317,7 +6324,10 @@ index 0000000..b7d93b5
 +    // the first frame of a hit (the game then counts it down a point a frame)
 +    let fresh = !remaster.scratch.contains_key("late_hit") && frame - remaster.scratch.get("hit_seen").copied().unwrap_or(i64::MIN / 2) > 1;
 +    remaster.scratch.insert("hit_seen", frame);
-+    cue_learn(remaster, frame);
++    if fresh {
++        cue_learn(remaster, frame);
++        guard_learn(remaster, frame);
++    }
 +    if mode == 0 {
 +        hit_harder(remaster, system, frame, hp);
 +        return;
@@ -7355,6 +7365,15 @@ index 0000000..b7d93b5
 +        remaster.scratch.insert("battle_points", star_points(&stats, level));
 +        log::debug!("sticker star: the battle's fighters {} (enemies' max HP and attack {stats:?})", found.len());
 +        cue_scan(remaster, &found);
++    } else if remaster.frame % 30 == 0 {
++        // an enemy that joins later (the second Goomba dropping in, say) is looked out for too
++        let found = units(system);
++        let enemies = found.iter().filter(|unit| unit.class == ENEMY_UNIT).count();
++        let known = CUE_KEYS.iter().filter(|key| remaster.scratch.contains_key(leak(&format!("{key}_at")))).count();
++        if enemies > known {
++            log::debug!("sticker star: {} more enemies joined the battle", enemies - known);
++            cue_scan(remaster, &found);
++        }
 +    }
 +    if remaster.scratch.get("run_told") == Some(&0) && remaster.scratch.contains_key("run_until") {
 +        remaster.scratch.insert("run_told", 1);
@@ -7454,8 +7473,154 @@ index 0000000..b7d93b5
 +    made
 +}
 +
++/// the game's own guard, its action command object (a word at FIGHTERS' table + AC_SLOT): it's on from the moment an
++/// enemy's attack starts till it's over, for every enemy (one that throws or shoots from where it stands too)
++const AC_SLOT: u32 = 0x88;
++/// a byte, 1 while it's on
++const AC_ON: u32 = 0x1C28;
++/// what for: 1 an enemy's attack (Mario's guard), 2 Mario's own attack
++const AC_KIND: u32 = 0x1C2C;
++/// in an enemy's unit (the word in FIGHTERS' table): a byte, 1 while it's the one acting (the bytes after it are
++/// other things), and the script it's running (its
++/// attack, an address in the game's code, the same every time and on every machine)
++const UNIT_ACTING: u32 = 0x2EC;
++const UNIT_SCRIPT: u32 = 0x2F0;
++
++/// frames from an attack's start (the guard coming on) to each of its hits, by the enemy's kind (unit_kind), as
++/// measured in the game (EU 1.0), so even the first time an attack's seen its shine comes on time; what's played adds
++/// to these. Only for attacks made from where the enemy stands: one walking over is timed by how fast it closes in.
++/// (The "script" is the enemy's slot in the game's script threads, ENEMY_0 and on, not its kind.)
++const GUARD_DELAYS: &[(i64, u8, i64)] = &[
++    // measured with tools/brawl.py in every level (the median of the attacks made where the enemy stood)
++    (0x1539_9C60, 0, 18),  // Swoop
++    (0x1539_9EB0, 0, 66),  // Piranha Plant
++    (0x1539_9F44, 0, 78),  // Fire Piranha Plant
++    (0x1539_9FD8, 0, 124), // Rocky Wrench
++    (0x1539_A5A0, 0, 100), // Hammer Bro
++    (0x1539_A634, 0, 54),  // Boomerang Bro, the boomerang out
++    (0x1539_A634, 1, 114), // and back
++    (0x1539_A75C, 0, 68),  // Fire Bro, Ice Bro
++    (0x1539_ABFC, 0, 36),  // Snifit, Ninji
++    (0x1539_AC90, 0, 68),  // Spear Guy
++    (0x1539_B8B4, 0, 46),  // Spike
++    (0x1539_B9DC, 0, 66),  // Ice Spike
++];
++
++/// None out of battle, else the enemy attacking and its attack's script (Some(None) when none is; the unit 0 for the
++/// frame or two between one enemy's attack and the next's, the guard staying on through both)
++fn guard_attack(system: &mut System) -> Option<Option<(u32, u32)>> {
++    let heap = UNITS_FROM..UNITS_FROM + UNITS_LEN as u32;
++    let table = peek32(system, FIGHTERS);
++    if !heap.contains(&table) {
++        return None;
++    }
++    let ac = peek32(system, table + AC_SLOT);
++    if !heap.contains(&ac) {
++        return None;
++    }
++    let mut on = [0u8; 1];
++    system.memory.read_bytes(ac + AC_ON, &mut on);
++    if on[0] != 1 || peek32(system, ac + AC_KIND) != 1 {
++        return Some(None);
++    }
++    // the one acting, by any slot of the table: fighters() leaves out some the game uses (W3-1's, W2-2's)
++    let mut acting = (0, 0);
++    for slot in 2..2 + FIGHTER_SLOTS {
++        let unit = peek32(system, table + 4 * slot);
++        if heap.contains(&unit) && heap.contains(&(unit + UNIT_SCRIPT)) && peek32(system, unit + UNIT_ACTING) & 0xFF == 1 {
++            acting = (unit, peek32(system, unit + UNIT_SCRIPT));
++            break;
++        }
++    }
++    Some(Some(acting))
++}
++
++/// frames from the attack's start to its hit number n, as learned or measured
++fn guard_delay(remaster: &Remaster, script: u32, kind: i64, n: i64) -> Option<i64> {
++    let _ = script;
++    let learned = remaster.stats.get(&format!("cue_k_{kind:x}_{n}"), 0);
++    if learned > 0 {
++        return Some(learned);
++    }
++    GUARD_DELAYS.iter().find(|&&(k, hit, _)| k == kind && i64::from(hit) == n).map(|&(_, _, delay)| delay)
++}
++
++/// an enemy's kind: the first word of its record, its entry in the game's table of enemy types (the same address
++/// every time: kinds with the same HP and attack, a Snifit and a Goomba say, attack w/ different timings)
++fn unit_kind(system: &mut System, unit: u32) -> i64 {
++    i64::from(peek32(system, unit.wrapping_add(UNIT_BEFORE)))
++}
++
++/// the shine for the attack's next hit, when its time's known
++fn guard_schedule(remaster: &mut Remaster, frame: i64) {
++    let (Some(&start), Some(&script), Some(&n)) = (remaster.scratch.get("guard_start"), remaster.scratch.get("guard_script"), remaster.scratch.get("guard_hits")) else { return };
++    let kind = remaster.scratch.get("guard_kind").copied().unwrap_or(0);
++    remaster.scratch.remove("guard_when");
++    let Some(delay) = guard_delay(remaster, script as u32, kind, n) else {
++        log::debug!("sticker star: cue attack {script:x} kind {kind} hit {n}: its time isn't known yet");
++        return;
++    };
++    let when = (start + delay - CUE_AHEAD).max(frame + 1);
++    log::debug!("sticker star: cue attack {script:x} hit {n} due at frame {}, the shine at {when}", start + delay);
++    remaster.scratch.insert("guard_when", when);
++}
++
++/// a hit in an attack: how long after its start, kept for the next time, and the shine for its next hit
++fn guard_learn(remaster: &mut Remaster, frame: i64) {
++    let (Some(&start), Some(&script), Some(&n)) = (remaster.scratch.get("guard_start"), remaster.scratch.get("guard_script"), remaster.scratch.get("guard_hits")) else { return };
++    let kind = remaster.scratch.get("guard_kind").copied().unwrap_or(0);
++    let took = frame - start;
++    // one that walked over: its time changes with how far, the distance cue times it instead
++    let walking = remaster.scratch.contains_key("guard_walked");
++    log::info!("sticker star: attack {script:x} kind {kind:x} hit {n}, {took} frames after it started, walking {walking}");
++    if script != 0 && kind != 0 && !walking && (CUE_AHEAD + 2..900).contains(&took) {
++        remaster.stats.set(&format!("cue_k_{kind:x}_{n}"), took);
++    }
++    remaster.scratch.insert("guard_hits", n + 1);
++    guard_schedule(remaster, frame);
++}
++
++/// the game's own guard read: an attack starting sets its shine from its time, none running means no shine
++fn guard_watch(remaster: &mut Remaster, system: &mut System, frame: i64) -> Option<bool> {
++    match guard_attack(system)? {
++        Some((unit, script)) => {
++            // the guard stays on while enemies attack one after another: the next one's attack starts its own time
++            let other = unit != 0 && remaster.scratch.get("guard_unit").is_some_and(|&was| was != i64::from(unit));
++            if !remaster.scratch.contains_key("guard_start") || other {
++                let kind = if unit != 0 { unit_kind(system, unit) } else { 0 };
++                log::debug!("sticker star: cue attack {script:x} kind {kind} starts at frame {frame}");
++                remaster.scratch.insert("guard_kind", kind);
++                remaster.scratch.remove("guard_walked");
++                remaster.scratch.insert("guard_start", frame);
++                remaster.scratch.insert("guard_script", i64::from(script));
++                remaster.scratch.insert("guard_hits", 0);
++                guard_schedule(remaster, frame);
++            }
++            if unit != 0 {
++                remaster.scratch.insert("guard_unit", i64::from(unit));
++                // the guard came on a frame before the enemy was set acting: its kind's known now
++                if remaster.scratch.get("guard_kind") == Some(&0) {
++                    remaster.scratch.insert("guard_kind", unit_kind(system, unit));
++                    remaster.scratch.insert("guard_script", i64::from(script));
++                    guard_schedule(remaster, frame);
++                }
++            }
++            Some(true)
++        }
++        None => {
++            for key in ["guard_start", "guard_script", "guard_hits", "guard_when", "guard_unit", "guard_kind", "guard_walked"] {
++                remaster.scratch.remove(key);
++            }
++            Some(false)
++        }
++    }
++}
++
 +fn block_cue(remaster: &mut Remaster, system: &mut System, facts: &Facts) {
 +    if facts.battle == 0 {
++        for key in ["guard_start", "guard_script", "guard_hits", "guard_when", "guard_unit", "guard_kind", "guard_walked"] {
++            remaster.scratch.remove(key);
++        }
 +        remaster.scratch.remove("cue_when");
 +        remaster.scratch.remove("cue_mario");
 +        remaster.scratch.remove("cue_mario_home");
@@ -7476,7 +7641,12 @@ index 0000000..b7d93b5
 +            let moved = ((x - lx).powi(2) + (z - lz).powi(2)).sqrt();
 +            let kept = if moved < 0.3 { remaster.scratch.get("cue_mario_still").copied().unwrap_or(0) + 1 } else { 0 };
 +            remaster.scratch.insert("cue_mario_still", kept);
-+            if kept >= 60 {
++            // the first time a third of a second will do: he stands still as the battle opens, and one who
++            // attacks at once would otherwise get no cue for the enemies' first turn
++            if kept >= 60 || (kept >= 20 && !remaster.scratch.contains_key("cue_mario_home")) {
++                if !remaster.scratch.contains_key("cue_mario_home") {
++                    log::debug!("sticker star: cue Mario's spot {x:.0},{z:.0} at frame {}", remaster.frame);
++                }
 +                remaster.scratch.insert("cue_mario_home", bits([x, y, z]));
 +            }
 +            match remaster.scratch.get("cue_mario_home") {
@@ -7497,10 +7667,11 @@ index 0000000..b7d93b5
 +    }
 +    for key in CUE_KEYS {
 +        let Some(&at) = remaster.scratch.get(leak(&format!("{key}_at"))) else { continue };
++        // its spot's kept through his turn: one he's hit can set off on its own attack before it's stood still again
 +        if mario_away {
 +            remaster.scratch.remove(leak(&format!("{key}_since")));
-+            remaster.scratch.remove(leak(&format!("{key}_home")));
 +            remaster.scratch.remove(leak(&format!("{key}_cued")));
++            remaster.scratch.remove(leak(&format!("{key}_learned")));
 +            continue;
 +        }
 +        let [x, y, z] = fighter_place(system, at as u32);
@@ -7513,7 +7684,18 @@ index 0000000..b7d93b5
 +        let moved = ((x - lx).powi(2) + (z - lz).powi(2)).sqrt();
 +        let kept = if moved < 0.3 { remaster.scratch.get(still).copied().unwrap_or(0) + 1 } else { 0 };
 +        remaster.scratch.insert(still, kept);
++        // one knocked to a new spot that stays there a second's not on its way: that's its spot now
++        if kept >= 60 && remaster.scratch.contains_key(since) {
++            remaster.scratch.remove(since);
++            remaster.scratch.remove(leak(&format!("{key}_cued")));
++            if remaster.scratch.remove(leak(&format!("{key}_learned"))).is_some() {
++                remaster.scratch.remove("cue_when");
++            }
++        }
 +        if kept >= 20 && !remaster.scratch.contains_key(since) {
++            if !remaster.scratch.contains_key(leak(&format!("{key}_home"))) {
++                log::debug!("sticker star: cue {key} spot {x:.0},{z:.0} at frame {frame}");
++            }
 +            remaster.scratch.insert(leak(&format!("{key}_home")), bits([x, y, z]));
 +        }
 +        let Some(&home) = remaster.scratch.get(leak(&format!("{key}_home"))) else { continue };
@@ -7539,7 +7721,12 @@ index 0000000..b7d93b5
 +                let ratio_key = leak(&format!("{key}_ratio"));
 +                let ratio_before = remaster.scratch.insert(ratio_key, (ratio * 1000.0) as i64).map_or(1.0, |r| r as f32 / 1000.0);
 +                let shrink = if ratio_before > 0.3 { ratio / ratio_before } else { 1.0 };
-+                if remaster.scratch.contains_key(since) && !remaster.scratch.contains_key(cued_key) && remaster.value("block_cue") == 1 {
++                // a cue set from the time its kind took (scaled by how far back it started) stands; how close it is
++                // only says when for one w/o a time learned
++                let learned_key = leak(&format!("{key}_learned"));
++                // only steady closing counts: the end of a run up slows to a stop short of him, the hop comes after
++                let steady = before > 0.2 && step > 0.2 && ratio > 0.8;
++                if steady && remaster.scratch.contains_key(since) && !remaster.scratch.contains_key(cued_key) && remaster.value("block_cue") == 1 {
 +                    // how close its kind came as it hit before, or any enemy did, Mario's own size as the guess
 +                    let kind = remaster.scratch[leak(&format!("{key}_kind"))];
 +                    let reach = remaster.stats.get(&format!("cue_reach_{kind}"), remaster.stats.get("cue_reach", CUE_REACH)) as f32 / 100.0;
@@ -7549,6 +7736,7 @@ index 0000000..b7d93b5
 +                        log::debug!("sticker star: cue {key} gap {gap:.1} step {step:.2} reach {reach:.1}: {frames:.1} frames");
 +                        if near && frames + CUE_HIT_AFTER <= CUE_AHEAD as f32 {
 +                            remaster.scratch.insert(cued_key, 1);
++                            remaster.scratch.remove(learned_key);
 +                            remaster.scratch.insert("cue_when", frame);
 +                        }
 +                    }
@@ -7558,18 +7746,63 @@ index 0000000..b7d93b5
 +        if !away.is_finite() || away < CUE_MOVED {
 +            remaster.scratch.remove(since);
 +            remaster.scratch.remove(cued_key);
++            // back on its spot w/o a hit (knocked back and walked home, say): the shine it was timed for is off
++            if remaster.scratch.remove(leak(&format!("{key}_learned"))).is_some() {
++                remaster.scratch.remove("cue_when");
++            }
 +        } else if !remaster.scratch.contains_key(since) {
 +            remaster.scratch.insert(since, frame);
 +            let kind = remaster.scratch[leak(&format!("{key}_kind"))];
-+            let learned = remaster.stats.get(&format!("cue_{kind}"), 0);
++            // how far it starts from Mario, kept for learning: one further back takes longer (the second of two
++            // Goombas), so the time learned is scaled by it
++            let start = remaster.scratch.get(gap_key).copied().unwrap_or(0);
++            remaster.scratch.insert(leak(&format!("{key}_start")), start);
++            let learned_start = remaster.stats.get(&format!("cue_start_{kind}"), 0);
++            let mut learned = remaster.stats.get(&format!("cue_{kind}"), 0);
++            if learned_start > 1000 && start > 1000 {
++                learned = (learned as f32 * (start as f32 / learned_start as f32).clamp(0.5, 2.0)) as i64;
++            }
++            log::debug!("sticker star: cue {key} sets off at frame {frame}, {:.0} from Mario, its hit due in {learned}", start as f32 / 100.0);
 +            if learned > CUE_AHEAD && remaster.value("block_cue") == 1 {
 +                remaster.scratch.insert("cue_when", frame + learned - CUE_AHEAD);
 +                remaster.scratch.insert(cued_key, 1);
++                remaster.scratch.insert(leak(&format!("{key}_learned")), 1);
 +            }
 +        }
 +    }
++    // the game's own guard says when: an attack's known time stands over the guess from how the enemy moves, and
++    // w/o an attack running there's no shine at all (an enemy walking back, or knocked about)
++    let walking = !mario_away && CUE_KEYS.iter().any(|key| remaster.scratch.contains_key(leak(&format!("{key}_since"))));
++    if walking && remaster.scratch.contains_key("guard_start") {
++        remaster.scratch.insert("guard_walked", 1);
++    }
++    match guard_watch(remaster, system, frame) {
++        Some(false) => {
++            remaster.scratch.remove("cue_when");
++        }
++        // one walking over is timed by how fast it closes in (its attack's time from the start changes with how far
++        // it walks); the attack's time is for one that attacks from where it stands (a Snifit's shot, W6-2's)
++        Some(true) if !walking && (remaster.scratch.contains_key("guard_known") || remaster.scratch.contains_key("guard_when")) => {
++            remaster.scratch.insert("guard_known", 1);
++            match remaster.scratch.get("guard_when").copied() {
++                Some(when) => {
++                    remaster.scratch.insert("cue_when", when);
++                }
++                None => {
++                    remaster.scratch.remove("cue_when");
++                }
++            }
++        }
++        _ => {}
++    }
++    if !remaster.scratch.contains_key("guard_start") {
++        remaster.scratch.remove("guard_known");
++    }
 +    if remaster.scratch.get("cue_when") == Some(&frame) {
 +        remaster.scratch.remove("cue_when");
++        if remaster.scratch.get("guard_when") == Some(&frame) {
++            remaster.scratch.remove("guard_when");
++        }
 +        remaster.requests.push(crate::qol::remaster::Request::Cue);
 +        rumble(remaster, 0.0, 0.35, 60);
 +    }
@@ -7577,15 +7810,16 @@ index 0000000..b7d93b5
 +
 +/// a hit landed: the enemy that set off last is the one that hit, and how long it took is kept for its kind
 +fn cue_learn(remaster: &mut Remaster, frame: i64) {
-+    let mut latest: Option<(i64, i64, Option<i64>)> = None;
++    let mut latest: Option<(i64, i64, Option<i64>, i64)> = None;
 +    for key in CUE_KEYS {
 +        let Some(&since) = remaster.scratch.get(leak(&format!("{key}_since"))) else { continue };
 +        let kind = remaster.scratch[leak(&format!("{key}_kind"))];
-+        if latest.is_none_or(|(had, _, _)| since > had) {
-+            latest = Some((since, kind, remaster.scratch.get(leak(&format!("{key}_gap"))).copied()));
++        if latest.is_none_or(|(had, _, _, _)| since > had) {
++            let start = remaster.scratch.get(leak(&format!("{key}_start"))).copied().unwrap_or(0);
++            latest = Some((since, kind, remaster.scratch.get(leak(&format!("{key}_gap"))).copied(), start));
 +        }
 +    }
-+    let Some((since, kind, gap)) = latest else { return };
++    let Some((since, kind, gap, start)) = latest else { return };
 +    // how close it was to Mario as it hit, for the next time's shine
 +    if let Some(gap) = gap.filter(|gap| (0..20_000).contains(gap)) {
 +        remaster.stats.set("cue_reach", gap);
@@ -7597,6 +7831,7 @@ index 0000000..b7d93b5
 +        if remaster.stats.get(&name, 0) != took {
 +            remaster.stats.set(&name, took);
 +        }
++        remaster.stats.set(&format!("cue_start_{kind}"), start);
 +    }
 +}
 +
@@ -7654,6 +7889,19 @@ index 0000000..b7d93b5
 +/// the TTYD-style pack's "You got 0 Star Points!" in place of the game's win banner, a picture w/ the 0 drawn in:
 +/// always left out, the game's own banner back
 +const STAR_POINTS_BANNER: &str = "tex1_512x128_AEE04E69EB56A50C";
++/// texture pack pictures that clash w/ the TTYD-style pack's rooms (w3_dok_04 and others): it uses some of the game's
++/// textures w/o the colour the game's own rooms tint them, so the pack's grey masks for them stay white or black and
++/// white (treetops, the path, a branch), and gives others pictures meant for something else (rainbow lace on roofs);
++/// w/ that pack on they're left out and its rooms keep their own textures
++/// left out in the TTYD-style pack's rooms: the pack's pictures of rooms, and what's left out everywhere
++const TTYD_ROOM: &[&str] = &["map", "environment", "areas", "background", STAR_POINTS_BANNER];
++const TTYD_ROOM_NO_ICONS: &[&str] = &["map", "environment", "areas", "background", "sticker", STAR_POINTS_BANNER];
++const T0: &str = "tex1_128x128_6967FA5A59D4C82B";
++const T1: &str = "tex1_128x128_1761017F13903764";
++const T2: &str = "tex1_128x128_83FF0B671B1CAD01";
++const T3: &str = "tex1_32x32_AF2848C5586F587C";
++const T4: &str = "tex1_128x128_37741EAFF32D6641";
++const T5: &str = "tex1_32x32_1703E25AF350FD6E";
 +
 +/// the screen shape the game decides what's in view by (EU 1.0's, a constant its code reads from memory): w/ the
 +/// 3D drawn wider, things at the sides were left out till they were well inside, so it's widened a bit past the
@@ -7766,8 +8014,15 @@ index 0000000..b7d93b5
 +/// the album's preview of who a sticker hits, the list the game's red marker is drawn from: made once a battle,
 +/// a target list holding every enemy standing (and nobody else), not the one Mario's attack picks from
 +fn preview_lists(system: &mut System, entries: &[u32], attack_list: u32) -> Vec<u32> {
++    // page by page, the ones the game has: on a console w/ less memory the heap's top isn't there, and reading it
++    // would warn once a page, thousands of lines (the PS5 stalled for minutes writing them)
 +    let mut heap = vec![0u8; HEAP.1 as usize];
-+    system.memory.read_bytes(HEAP.0, &mut heap);
++    for (page, bytes) in heap.chunks_mut(0x1000).enumerate() {
++        let at = HEAP.0 + 0x1000 * page as u32;
++        if system.memory.is_readable(at, 0x1000) {
++            system.memory.read_bytes(at, bytes);
++        }
++    }
 +    let word = |at: u32| -> Option<u32> {
 +        let i = at.checked_sub(HEAP.0)? as usize;
 +        heap.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()))
@@ -8288,6 +8543,23 @@ index 0000000..b7d93b5
 +/// his place is written this many frames in a row, else the game puts him back
 +const ENTRANCE_FRAMES: i64 = 3;
 +
++/// for tests: Mario put at place (x, height, depth) for this frame, as the entrance puts him back (written a few
++/// frames in a row, else the game puts him back)
++pub fn put_mario(system: &mut System, place: [f32; 3]) {
++    if mario_place(system).is_none() {
++        return;
++    }
++    let mut bytes = [0u8; 12];
++    for (at, value) in place.iter().enumerate() {
++        bytes[at * 4..at * 4 + 4].copy_from_slice(&value.to_le_bytes());
++    }
++    let (mario, also) = (peek32(system, MARIO_AT), peek32(system, MARIO_ALSO_AT));
++    system.memory.write_bytes(mario + MARIO_PLACE, &bytes);
++    for at in [8, 0x14, 0x20] {
++        system.memory.write_bytes(also + at, &bytes);
++    }
++}
++
 +/// keeps where he came in, and puts him back there when it's asked
 +fn entrance(remaster: &mut Remaster, system: &mut System, facts: &Facts) {
 +    if facts.battle != 0 {
@@ -8442,20 +8714,33 @@ index 0000000..b7d93b5
 +    fighting: |system| fighters(system).is_some_and(|(_, enemies)| !enemies.is_empty()),
 +    ask,
 +    left,
-+    textures_left_out: |remaster| match remaster.value("mod_icons") == 0 {
-+        true => &["sticker", STAR_POINTS_BANNER],
-+        false => &[STAR_POINTS_BANNER],
++    textures_left_out: |remaster| match (remaster.value("mod_icons") == 0, remaster.value("mod_ttyd") == 1) {
++        // the TTYD-style pack's own rooms: the pack (made for the game as it was) has their textures in other colours
++        (true, true) if remaster.scratch.get("ttyd_room") == Some(&1) => TTYD_ROOM_NO_ICONS,
++        (false, true) if remaster.scratch.get("ttyd_room") == Some(&1) => TTYD_ROOM,
++        (true, false) => &["sticker", STAR_POINTS_BANNER],
++        (false, false) => &[STAR_POINTS_BANNER],
++        (true, true) => &["sticker", STAR_POINTS_BANNER, T0, T1, T2, T3, T4, T5],
++        (false, true) => &[STAR_POINTS_BANNER, T0, T1, T2, T3, T4, T5],
 +    },
 +};
 +
 +/// what changes only from the next start, said once when it's changed; the sticker pictures change at once
-+fn pack_notices(remaster: &mut Remaster) {
++fn pack_notices(remaster: &mut Remaster, system: &mut System) {
 +    let packs = format!("{} {} {} {}", remaster.value("rando"), remaster.value("rando_seed"), remaster.value("mod_music"), remaster.value("run_mash"));
 +    let before = remaster.scratch.insert("packs_were", hash_text(&packs)).unwrap_or(hash_text(&packs));
 +    if before != hash_text(&packs) {
 +        remaster.toast("Close Zakuro and start the game again to use this (the game reads it once, as it starts)".to_owned());
 +    }
-+    let icons = remaster.value("mod_icons") * 2 + remaster.value("levels").min(1);
++    // the TTYD-style pack's clashes count too, its rooms are in the game from the start
++    // and in its own rooms (World 3's, their battles too) the pack's pictures of rooms are left out
++    if remaster.frame % 30 == 0 {
++        let room = text(system, MAP).to_ascii_lowercase();
++        let ttyd_room = remaster.value("mod_ttyd") == 1 && room.starts_with("w3_");
++        remaster.scratch.insert("ttyd_room", i64::from(ttyd_room));
++    }
++    let ttyd_room = remaster.scratch.get("ttyd_room").copied().unwrap_or(0);
++    let icons = remaster.value("mod_icons") * 2 + remaster.value("levels").min(1) + remaster.value("mod_ttyd") * 4 + ttyd_room * 8;
 +    let changed = match remaster.scratch.insert("icons_were", icons) {
 +        Some(was) => was != icons,
 +        // the game's start opened the whole pack
@@ -11433,7 +11718,7 @@ index c35a919..aafcfd7 100644
              ctx.clone(),
              ViewportId::ROOT,
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..4ea38ab 100644
+index 301e984..6df50e6 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -1,8 +1,11 @@
@@ -11722,7 +12007,7 @@ index 301e984..4ea38ab 100644
  }
  
  /// how long ago a state was saved, like a person would say it
-@@ -319,17 +507,397 @@ fn paint_test_pattern(config: Config) -> System {
+@@ -319,17 +507,426 @@ fn paint_test_pattern(config: Config) -> System {
      system
  }
  
@@ -11779,8 +12064,14 @@ index 301e984..4ea38ab 100644
 +    // ZAKURO_FAST_TEXT=1 presses A while people talk on the field, as the menu's fast text does
 +    let fast_text = std::env::var_os("ZAKURO_FAST_TEXT").is_some();
 +    let mut talking = false;
++    // ZAKURO_AUTOBLOCK=1 presses A for 3 frames on each block cue, to see if the cue's timed for a block
++    let (autoblock, mut auto_press) = (std::env::var_os("ZAKURO_AUTOBLOCK").is_some(), 0u32);
      for _ in 0..frames {
 +        let mut input = zakuro_core::services::hid::InputState::default();
++        if auto_press > 0 {
++            auto_press -= 1;
++            input.buttons |= zakuro_core::services::hid::PadState::A;
++        }
 +        if fast_text {
 +            if ran % 3 == 0 {
 +                talking = match remaster.as_ref().and_then(|remaster| remaster.profile.talking) {
@@ -11825,7 +12116,13 @@ index 301e984..4ea38ab 100644
 +                }
 +            }
 +            let started = std::time::Instant::now();
++            let hp_before = remaster.scratch.get("battle_hp").copied();
 +            remaster.frame(system, ran);
++            if let (Some(before), Some(now)) = (hp_before, remaster.scratch.get("battle_hp").copied()) {
++                if now < before {
++                    println!("frame {ran}: qol hit, HP {before} to {now}");
++                }
++            }
 +            // ZAKURO_QOL_TIME=1: how long all of it takes
 +            if time_remaster {
 +                let took = started.elapsed().as_secs_f64() * 1000.0;
@@ -11853,10 +12150,27 @@ index 301e984..4ea38ab 100644
 +                    qol::remaster::Request::Toast(text) => println!("frame {ran}: qol toast: {text}"),
 +                    // headless runs stop there: the next run starts from the new save
 +                    qol::remaster::Request::Restart(text) => println!("frame {ran}: qol restart: {text}"),
-+                    qol::remaster::Request::Splash(png) => println!("frame {ran}: qol splash ({} bytes)", png.len()),
++                    qol::remaster::Request::Splash(png) => println!(
++                        "frame {ran}: qol splash {} ({} bytes)",
++                        if png.as_ptr() == games::sticker_star::COUNTERED.as_ptr() { "Countered" } else { "Blocked" },
++                        png.len()
++                    ),
 +                    qol::remaster::Request::Rumble(strong, weak, ms) => println!("frame {ran}: qol rumble {strong} {weak} {ms}ms"),
-+                    qol::remaster::Request::Textures => println!("frame {ran}: qol texture pack again"),
-+                    qol::remaster::Request::Cue => println!("frame {ran}: qol cue"),
++                    qol::remaster::Request::Textures => {
++                        println!("frame {ran}: qol texture pack again");
++                        // opened again as the app does, for tests of what's left out
++                        if let (Some(id), Some(data_dir)) = (system.title.as_ref().map(|title| title.program_id()), data_dir) {
++                            let left_out = (remaster.profile.textures_left_out)(remaster);
++                            let pack = zakuro_gpu::pack::Pack::open_without(&zakuro_core::mods::textures(data_dir, id), left_out);
++                            system.gpu.set_texture_pack(pack.map(std::sync::Arc::new));
++                        }
++                    }
++                    qol::remaster::Request::Cue => {
++                        println!("frame {ran}: qol cue");
++                        if autoblock {
++                            auto_press = 3;
++                        }
++                    }
 +                    qol::remaster::Request::EnemyHp(enemies) => {
 +                        if let Ok(folder) = std::env::var("ZAKURO_MAP_DUMP") {
 +                            menus::enemy_hp_picture(&enemies, (1280, 720), &Path::new(&folder).join(format!("{ran:06}_hp.png")));
@@ -12121,7 +12435,7 @@ index 301e984..4ea38ab 100644
      let elapsed = start.elapsed();
      println!("{outcome:?} after {ran} frames in {elapsed:.2?}");
      println!(
-@@ -345,6 +913,44 @@ fn run_headless(system: &mut System, frames: u64) {
+@@ -345,6 +942,44 @@ fn run_headless(system: &mut System, frames: u64) {
      }
  }
  
@@ -12166,7 +12480,7 @@ index 301e984..4ea38ab 100644
  /// a game being played
  struct Running {
      system: System,
-@@ -388,12 +994,39 @@ impl Running {
+@@ -388,12 +1023,39 @@ impl Running {
      }
  }
  
@@ -12206,7 +12520,7 @@ index 301e984..4ea38ab 100644
      linked: Option<Linked>,
      /// what the program built on Zakuro shows over the game, and the line it keeps in the corner now
      overlay: Option<Box<dyn GameOverlay>>,
-@@ -425,6 +1058,25 @@ struct App {
+@@ -425,6 +1087,25 @@ struct App {
      top_shape: settings::TopShape,
      /// the left button is down, and where the pointer is, in window pixels
      mouse_down: bool,
@@ -12232,7 +12546,7 @@ index 301e984..4ea38ab 100644
      /// where the pointer was when the right button went down, it tilts the console while held
      tilting_from: Option<(f32, f32)>,
      cursor: (f32, f32),
-@@ -467,6 +1119,31 @@ struct App {
+@@ -467,6 +1148,31 @@ struct App {
      wireless_reboot: Option<[u8; 16]>,
      /// the window was maximized when it went full screen, leaving full screen brings that back
      maximized_before_full_screen: bool,
@@ -12264,7 +12578,7 @@ index 301e984..4ea38ab 100644
      /// the layout or the scale changed while the window was full screen, which kept its size,
      /// so leaving full screen fits the window to them
      resize_after_full_screen: bool,
-@@ -516,13 +1193,39 @@ fn skips_showing(playing: bool, behind: bool, waits: bool, skipped: u32) -> bool
+@@ -516,13 +1222,39 @@ fn skips_showing(playing: bool, behind: bool, waits: bool, skipped: u32) -> bool
  }
  
  /// what the player is told when the 3D can't be drawn on the GPU
@@ -12305,7 +12619,7 @@ index 301e984..4ea38ab 100644
              return;
          }
  
-@@ -547,7 +1250,7 @@ impl ApplicationHandler for App {
+@@ -547,7 +1279,7 @@ impl ApplicationHandler for App {
          match backend {
              Ok((window, mut backend)) => {
                  log::info!("presenting with the {} backend", backend.name());
@@ -12314,7 +12628,7 @@ index 301e984..4ea38ab 100644
                  backend.set_orientation(self.orientation.screen_orientation());
                  backend.set_top_width(self.active.top_shape.width());
                  backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
-@@ -568,7 +1271,35 @@ impl ApplicationHandler for App {
+@@ -568,7 +1300,35 @@ impl ApplicationHandler for App {
          }
      }
  
@@ -12350,7 +12664,7 @@ index 301e984..4ea38ab 100644
          // Tab is fast forward while a game runs, not a key for moving the UI's focus around
          let (tab, repeat) = match &event {
              WindowEvent::KeyboardInput { event, .. } => (event.physical_key == PhysicalKey::Code(KeyCode::Tab), event.repeat),
-@@ -601,6 +1332,9 @@ impl ApplicationHandler for App {
+@@ -601,6 +1361,9 @@ impl ApplicationHandler for App {
              WindowEvent::MouseInput { state, button, .. } => {
                  if button == MouseButton::Left {
                      self.mouse_down = state == ElementState::Pressed && !self.pointer_taken(consumed);
@@ -12360,7 +12674,7 @@ index 301e984..4ea38ab 100644
                      self.touch();
                  }
                  if button == MouseButton::Right {
-@@ -620,12 +1354,333 @@ impl ApplicationHandler for App {
+@@ -620,12 +1383,333 @@ impl ApplicationHandler for App {
      }
  
      fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
@@ -12695,7 +13009,7 @@ index 301e984..4ea38ab 100644
  impl App {
      /// the id of the running game, none w/o one or w/ the test pattern
      fn program_id(&self) -> Option<u64> {
-@@ -644,6 +1699,7 @@ impl App {
+@@ -644,6 +1728,7 @@ impl App {
              find_recompiled: !interpret,
              hardware_renderer: self.options.hardware_rasterizer.unwrap_or(settings.hardware_rasterizer),
              texture_packs: settings.texture_packs,
@@ -12703,7 +13017,7 @@ index 301e984..4ea38ab 100644
              interpolate: settings.frame_interpolation,
              enhancements: settings
                  .enhancements
-@@ -689,6 +1745,9 @@ impl App {
+@@ -689,6 +1774,9 @@ impl App {
      /// starts the game at path in place of any other, w/ what it has of its own in the settings
      fn play(&mut self, path: &Path) -> Result<(), String> {
          // the old game and what it holds on the GPU go first, its sound too, and the overlay's line about it
@@ -12713,7 +13027,7 @@ index 301e984..4ea38ab 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(audio) = &self.audio {
-@@ -701,9 +1760,21 @@ impl App {
+@@ -701,9 +1789,21 @@ impl App {
          let known = self.library.games.iter().find(|game| game.path == path && game.problem.is_none()).map(|game| game.program_id);
          let program_id = known.or_else(|| Some(zakuro_fs::Title::load(path).ok()?.program_id()));
          self.active = self.settings.for_game(program_id);
@@ -12735,7 +13049,7 @@ index 301e984..4ea38ab 100644
          }
          self.apply_layout();
          started
-@@ -724,6 +1795,10 @@ impl App {
+@@ -724,6 +1824,10 @@ impl App {
              config.dlc = dlc.into_iter().map(|dlc| dlc.path).collect();
              config.dlp_child = dlp_child.map(|child| child.path);
          }
@@ -12746,7 +13060,7 @@ index 301e984..4ea38ab 100644
          // a recording starts the clock at a known time, for playing it back
          let record = std::env::var_os("ZAKURO_RECORD").map(PathBuf::from);
          let clock = zakuro_core::memory::config::host_clock();
-@@ -753,6 +1828,8 @@ impl App {
+@@ -753,6 +1857,8 @@ impl App {
              .or_else(|| Some(library::Smdh::parse(system.title.as_ref()?.exefs_file("icon")?)?.name).filter(|name| !name.is_empty()))
              .or_else(|| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
              .unwrap_or_default();
@@ -12755,7 +13069,7 @@ index 301e984..4ea38ab 100644
          let mut game = Running::new(system, path.to_owned(), name);
          game.replay = replay;
          if let Some(record) = record {
-@@ -798,6 +1875,9 @@ impl App {
+@@ -798,6 +1904,9 @@ impl App {
      }
  
      fn back_to_library(&mut self) {
@@ -12765,7 +13079,7 @@ index 301e984..4ea38ab 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(room) = &self.room {
-@@ -810,6 +1890,7 @@ impl App {
+@@ -810,6 +1919,7 @@ impl App {
          self.keyboard.release();
          // what the game had of its own goes w/ it
          self.active = self.settings.clone();
@@ -12773,7 +13087,7 @@ index 301e984..4ea38ab 100644
          self.apply_layout();
      }
  
-@@ -822,6 +1903,7 @@ impl App {
+@@ -822,6 +1932,7 @@ impl App {
          }
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -12781,7 +13095,7 @@ index 301e984..4ea38ab 100644
          self.apply_layout();
      }
  
-@@ -847,6 +1929,45 @@ impl App {
+@@ -847,6 +1958,45 @@ impl App {
              // fast forward while it's held
              self.fast_forward_key = pressed && self.game.is_some();
          }
@@ -12827,7 +13141,7 @@ index 301e984..4ea38ab 100644
          if pressed && !event.repeat {
              match code {
                  KeyCode::Escape if self.game.is_some() => {
-@@ -863,6 +1984,10 @@ impl App {
+@@ -863,6 +2013,10 @@ impl App {
                  KeyCode::F11 => self.toggle_fullscreen(),
                  KeyCode::F5 if self.game.is_some() => self.save_state(),
                  KeyCode::F8 if self.game.is_some() => self.load_state(),
@@ -12838,7 +13152,7 @@ index 301e984..4ea38ab 100644
                  _ => {}
              }
          }
-@@ -882,12 +2007,52 @@ impl App {
+@@ -882,12 +2036,52 @@ impl App {
  
      /// takes in the controllers' buttons, a binding waiting for one takes it, and Home opens and closes the menu over the game
      fn poll_gamepads(&mut self) {
@@ -12891,7 +13205,7 @@ index 301e984..4ea38ab 100644
              } else if button == gilrs::Button::Mode && self.game.is_some() {
                  self.menus.menu_open = !self.menus.menu_open;
                  self.keyboard.release();
-@@ -895,6 +2060,20 @@ impl App {
+@@ -895,6 +2089,20 @@ impl App {
          }
      }
  
@@ -12912,7 +13226,7 @@ index 301e984..4ea38ab 100644
      /// is the pointer busy w/ something other than the game
      fn pointer_taken(&self, consumed: bool) -> bool {
          consumed || self.game.is_none() || self.menus.menu_open || self.gui.as_ref().is_some_and(Gui::wants_pointer)
-@@ -904,7 +2083,10 @@ impl App {
+@@ -904,7 +2112,10 @@ impl App {
      fn touch(&mut self) {
          let Some(window) = &self.window else { return };
          let size = window.inner_size();
@@ -12924,7 +13238,7 @@ index 301e984..4ea38ab 100644
          // w/ the top screen alone there's nothing to touch
          let Some(bottom) = bottom else {
              self.keyboard.touch(None);
-@@ -915,12 +2097,16 @@ impl App {
+@@ -915,12 +2126,16 @@ impl App {
          let inside = x >= 0.0 && y >= 0.0 && x < bottom.width && y < bottom.height;
          self.keyboard.touch((self.mouse_down && inside).then(|| {
              let (u, v) = (x / bottom.width, y / bottom.height);
@@ -12942,7 +13256,7 @@ index 301e984..4ea38ab 100644
              (((u * 320.0) as u16).min(319), ((v * 240.0) as u16).min(239))
          }));
      }
-@@ -969,6 +2155,7 @@ impl App {
+@@ -969,6 +2184,7 @@ impl App {
      fn apply_settings(&mut self) {
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -12950,7 +13264,7 @@ index 301e984..4ea38ab 100644
          if let Some(game) = &mut self.game {
              if game.system.gpu.interpolates() != self.active.frame_interpolation {
                  let on = game.system.set_interpolation(self.active.frame_interpolation);
-@@ -1036,6 +2223,12 @@ impl App {
+@@ -1036,6 +2252,12 @@ impl App {
          }
      }
  
@@ -12963,7 +13277,7 @@ index 301e984..4ea38ab 100644
      /// puts the screens' arrangement and the window scale to use, sizing the window to them
      fn apply_layout(&mut self) {
          if let Some(backend) = &mut self.backend {
-@@ -1049,8 +2242,9 @@ impl App {
+@@ -1049,8 +2271,9 @@ impl App {
              self.layout = self.active.layout;
              self.orientation = self.active.orientation;
              self.top_shape = self.active.top_shape;
@@ -12974,7 +13288,7 @@ index 301e984..4ea38ab 100644
                  backend.set_orientation(self.orientation.screen_orientation());
              }
              // a full screen or maximized window keeps its size, resizing it would take it out of that, full screen fits it on leaving
-@@ -1193,6 +2387,12 @@ impl App {
+@@ -1193,6 +2416,12 @@ impl App {
                      let folder = zakuro_core::mods::dir(data_dir, program_id);
                      let made = std::fs::create_dir_all(folder.join("romfs")).and_then(|()| std::fs::create_dir_all(folder.join("textures")));
                      match made {
@@ -12987,7 +13301,7 @@ index 301e984..4ea38ab 100644
                          Ok(()) => show_folder(&folder),
                          Err(error) => self.menus.message = Some(format!("The mods folder can't be made: {error}")),
                      }
-@@ -1205,6 +2405,21 @@ impl App {
+@@ -1205,6 +2434,21 @@ impl App {
                  }
              }
              Action::CancelWaiting => self.waiting.clear(),
@@ -13009,7 +13323,7 @@ index 301e984..4ea38ab 100644
              Action::ChooseFolder => {
                  if let Some(folder) = rfd::FileDialog::new().set_title("Where your games are").pick_folder() {
                      self.settings.games = Some(folder.clone());
-@@ -1227,6 +2442,7 @@ impl App {
+@@ -1227,6 +2471,7 @@ impl App {
                  }
                  self.dlp_own = None;
              }
@@ -13017,7 +13331,7 @@ index 301e984..4ea38ab 100644
              Action::ChooseCameraPicture => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the cameras")
-@@ -1238,6 +2454,7 @@ impl App {
+@@ -1238,6 +2483,7 @@ impl App {
                      self.apply_settings();
                  }
              }
@@ -13025,7 +13339,7 @@ index 301e984..4ea38ab 100644
              Action::ChooseBackground => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the library")
-@@ -1342,7 +2559,11 @@ impl App {
+@@ -1342,7 +2588,11 @@ impl App {
          }
          self.library.poll();
          self.poll_jobs();
@@ -13037,7 +13351,7 @@ index 301e984..4ea38ab 100644
          // a room that went away takes the game's local wireless w/ it
          if self.room.as_ref().is_some_and(|room| !room.open()) {
              self.leave_room();
-@@ -1352,12 +2573,39 @@ impl App {
+@@ -1352,12 +2602,39 @@ impl App {
  
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
@@ -13081,7 +13395,7 @@ index 301e984..4ea38ab 100644
          if fast {
              // the output waits out fast forward instead of running dry
              if let Some(audio) = &self.audio {
-@@ -1384,8 +2632,12 @@ impl App {
+@@ -1384,8 +2661,12 @@ impl App {
          }
  
          self.next_frame += FRAME_TIME;
@@ -13095,7 +13409,7 @@ index 301e984..4ea38ab 100644
                  // n frames in one frame's time, never more than a frame behind
                  Some(times) => (self.next_frame - FRAME_TIME + FRAME_TIME / times).max(Instant::now() - FRAME_TIME),
                  // nothing to wait for
-@@ -1424,7 +2676,12 @@ impl App {
+@@ -1424,7 +2705,12 @@ impl App {
              }
              if let Some(window) = &self.window {
                  let title = match &self.game {
@@ -13109,7 +13423,7 @@ index 301e984..4ea38ab 100644
                      None => "Zakuro".to_owned(),
                  };
                  window.set_title(&title);
-@@ -1443,19 +2700,162 @@ impl App {
+@@ -1443,19 +2729,162 @@ impl App {
  
      /// runs one frame of the game
      fn emulate(&mut self) {
@@ -13274,7 +13588,7 @@ index 301e984..4ea38ab 100644
          // the overlay reads the game the program was built on, not another one its library opened
          let ours = self.linked.as_ref().is_none_or(|linked| game.system.title.as_ref().is_some_and(|title| title.program_id() == linked.program_id()));
          if let Some(overlay) = self.overlay.as_mut().filter(|_| ours) {
-@@ -1611,6 +3011,11 @@ impl App {
+@@ -1611,6 +3040,11 @@ impl App {
      fn save_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -13286,7 +13600,7 @@ index 301e984..4ea38ab 100644
          let Some(game) = &mut self.game else { return };
          let started = Instant::now();
          let saved = game.system.save_state().and_then(|bytes| {
-@@ -1622,6 +3027,8 @@ impl App {
+@@ -1622,6 +3056,8 @@ impl App {
          });
          match saved {
              Ok(()) => {
@@ -13295,7 +13609,7 @@ index 301e984..4ea38ab 100644
                  log::info!("saved the state to {} in {:?}", path.display(), started.elapsed());
                  self.menus.toast = Some((format!("Saved to slot {slot}"), Instant::now()));
              }
-@@ -1635,17 +3042,25 @@ impl App {
+@@ -1635,17 +3071,25 @@ impl App {
      fn load_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -13323,7 +13637,7 @@ index 301e984..4ea38ab 100644
                  self.menus.menu_open = false;
                  // the overlay's line was about the memory b4, the next frame gives the one about the state
                  self.overlay_corner = None;
-@@ -1658,6 +3073,768 @@ impl App {
+@@ -1658,6 +3102,768 @@ impl App {
          self.next_frame = Instant::now();
      }
  
@@ -14092,7 +14406,7 @@ index 301e984..4ea38ab 100644
      /// the file of the running game's cheats
      fn cheats_path(&self) -> Option<PathBuf> {
          let program_id = self.game.as_ref()?.system.title.as_ref()?.program_id();
-@@ -1683,6 +3860,7 @@ impl App {
+@@ -1683,6 +3889,7 @@ impl App {
              .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
              .map(ago);
          let program_id = self.program_id();
@@ -14100,7 +14414,7 @@ index 301e984..4ea38ab 100644
          let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
          let show_fps = self.settings.show_fps;
          let game = self.game.as_ref().map(|game| (game.name.clone(), game.fps, game.system.recompiled.is_some()));
-@@ -1701,6 +3879,8 @@ impl App {
+@@ -1701,6 +3908,8 @@ impl App {
              game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
          });
          let corner = self.overlay_corner.clone().filter(|_| game.is_some());
@@ -14109,7 +14423,7 @@ index 301e984..4ea38ab 100644
          let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);
          let mut actions = Vec::new();
          let overlay = gui.frame(window, |ui| {
-@@ -1711,7 +3891,11 @@ impl App {
+@@ -1711,7 +3920,11 @@ impl App {
                          menus::corner(ui.ctx(), text);
                      }
                  }
@@ -14122,7 +14436,7 @@ index 301e984..4ea38ab 100644
              }
              let own = program_id.is_some_and(|id| settings.has_own(id));
              actions.extend(menus.settings(ui.ctx(), settings, own));
-@@ -1725,6 +3909,12 @@ impl App {
+@@ -1725,6 +3938,12 @@ impl App {
              if let Some(request) = &keyboard {
                  actions.extend(menus.keyboard(ui.ctx(), request));
              }
@@ -14135,7 +14449,7 @@ index 301e984..4ea38ab 100644
              actions.extend(menus.compiler_offer(ui.ctx()));
              menus.message(ui.ctx());
          });
-@@ -1833,6 +4023,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
+@@ -1833,6 +4052,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
  /// keeps the renderer kind referenced even when a backend feature is off
  const _: RendererKind = RendererKind::Software;
  
@@ -14147,7 +14461,7 @@ index 301e984..4ea38ab 100644
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -1848,3 +4043,22 @@ mod tests {
+@@ -1848,3 +4072,22 @@ mod tests {
          assert!(!skips_showing(false, true, true, 0), "paused");
      }
  }
