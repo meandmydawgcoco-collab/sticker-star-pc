@@ -7,6 +7,8 @@ Your saves are backed up automatically at every start.
 
 This zip contains NO game files. You need your own decrypted copy of the game,
 dumped from your own 3DS with GodMode9.
+The Remaster features need the European version (00040000000A5F00); other
+versions run the plain game, with no Remaster tab in the menu.
 
 1. Double-click "Play Sticker Star.exe".
 2. Pick your decrypted game (.cia, .3ds, .cci or .cxi).

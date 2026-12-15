@@ -2,8 +2,11 @@
 
 **Paper Mario: Sticker Star** (Nintendo 3DS) running natively on **Windows**, **Android**, **macOS** and **Linux**,
 with an optional **Remaster** layer: a live mini map, choose-your-target battles, timed blocks, battle rewards, level-ups, boss
-retry, autosave, a cheat menu, a list of what's left to find, and achievements. Built and tested with the
-European version.
+retry, autosave, a cheat menu, a list of what's left to find, and achievements.
+
+> **The Remaster layer needs the European version** (`00040000000A5F00`). Other versions, such as the USA one, run
+> the plain game: the menu has no Remaster tab, because their code sits at different places. USA support needs a USA
+> owner's help; see [issue #6](https://github.com/meandmydawgcoco-collab/sticker-star-pc/issues/6).
 
 | System | Download | Status |
 | --- | --- | --- |
