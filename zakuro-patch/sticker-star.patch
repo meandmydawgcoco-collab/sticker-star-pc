@@ -2339,7 +2339,7 @@ index 0000000..e53d9b0
 +    }
 +}
 diff --git a/crates/zakuro/Cargo.toml b/crates/zakuro/Cargo.toml
-index d03c9ab..79ebadf 100644
+index d03c9ab..b2bb90e 100644
 --- a/crates/zakuro/Cargo.toml
 +++ b/crates/zakuro/Cargo.toml
 @@ -29,12 +29,19 @@ egui-winit = { version = "0.36", default-features = false, features = ["clipboar
@@ -2363,18 +2363,20 @@ index d03c9ab..79ebadf 100644
  [dev-dependencies]
  zakuro-fs = { workspace = true, features = ["testing"] }
  
-@@ -44,6 +51,8 @@ nokhwa = { version = "0.10.11", default-features = false, features = ["input-v4l
+@@ -44,6 +51,10 @@ nokhwa = { version = "0.10.11", default-features = false, features = ["input-v4l
  
  [target.'cfg(windows)'.dependencies]
  nokhwa = { version = "0.10.11", default-features = false, features = ["input-msmf"] }
 +# the handheld's own gyroscope, through Windows' sensors
 +windows = { version = "0.62", features = ["Devices_Sensors", "Foundation"] }
++# Sony's DualSense and DualShock 4 read from their own reports, which Windows' controller layer often doesn't know
++hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
  
  [target.'cfg(target_os = "macos")'.dependencies]
  # the Switch's Pro Controller read from its own reports, opened shared w/ the system, which puts it in a mode gilrs reads wrong
 diff --git a/crates/zakuro/src/android.rs b/crates/zakuro/src/android.rs
 new file mode 100644
-index 0000000..8ae742a
+index 0000000..c4079e0
 --- /dev/null
 +++ b/crates/zakuro/src/android.rs
 @@ -0,0 +1,278 @@
@@ -2430,7 +2432,7 @@ index 0000000..8ae742a
 +    pad_used: bool,
 +}
 +
-+static STATE: Mutex<State> = Mutex::new(State { events: VecDeque::new(), pad: Report { buttons: Vec::new(), left: [0.0; 2], right: [0.0; 2] }, pad_used: false });
++static STATE: Mutex<State> = Mutex::new(State { events: VecDeque::new(), pad: Report { vendor: 0, buttons: Vec::new(), left: [0.0; 2], right: [0.0; 2] }, pad_used: false });
 +
 +fn state() -> std::sync::MutexGuard<'static, State> {
 +    STATE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -2860,10 +2862,19 @@ index 0000000..55dde36
 +    }
 +}
 diff --git a/crates/zakuro/src/gamepad.rs b/crates/zakuro/src/gamepad.rs
-index 8547446..949ad38 100644
+index 8547446..3a23db8 100644
 --- a/crates/zakuro/src/gamepad.rs
 +++ b/crates/zakuro/src/gamepad.rs
-@@ -18,6 +18,8 @@ pub struct Gamepads {
+@@ -4,7 +4,7 @@
+ use gilrs::{Axis, Button, EventType, Gamepad, Gilrs};
+ use zakuro_core::services::hid::{InputState, PadState};
+ 
+-use crate::pro_controller::{is_pro_controller, Controllers, Report};
++use crate::pro_controller::{is_pro_controller, is_sony_pad, Controllers, Report, NINTENDO, SONY};
+ use crate::settings::PadButtons;
+ 
+ /// how far a stick has to lean b4 it counts, some rest a bit off center
+@@ -18,11 +18,15 @@ pub struct Gamepads {
      pro: Controllers,
      /// the buttons they held at the last poll, to tell which got pressed since
      pro_held: Vec<Button>,
@@ -2871,8 +2882,17 @@ index 8547446..949ad38 100644
 +    rumbles: Vec<(gilrs::ff::Effect, std::time::Instant)>,
  }
  
- /// is gilrs's reading of a controller left out, a Pro Controller's while one is read from its reports
-@@ -30,7 +32,35 @@ impl Gamepads {
+-/// is gilrs's reading of a controller left out, a Pro Controller's while one is read from its reports
++/// is gilrs's reading of a controller left out, a Pro Controller's or a Sony one's while one is read from its reports
+ fn left_out(pad: &Gamepad, reports: &[Report]) -> bool {
+-    !reports.is_empty() && is_pro_controller(pad.vendor_id(), pad.product_id(), pad.name())
++    let reading = |vendor: u16| reports.iter().any(|report| report.vendor == vendor);
++    (reading(NINTENDO) && is_pro_controller(pad.vendor_id(), pad.product_id(), pad.name()))
++        || (reading(SONY) && is_sony_pad(pad.vendor_id(), pad.product_id()))
+ }
+ 
+ impl Gamepads {
+@@ -30,7 +34,35 @@ impl Gamepads {
          let gilrs = Gilrs::new()
              .inspect_err(|error| log::warn!("controllers are not available, {error}"))
              .ok();
@@ -2909,7 +2929,7 @@ index 8547446..949ad38 100644
      }
  
      pub fn set_buttons(&mut self, buttons: PadButtons) {
-@@ -39,6 +69,9 @@ impl Gamepads {
+@@ -39,6 +71,9 @@ impl Gamepads {
  
      /// takes in what the controllers did since the last call and returns the buttons pressed meanwhile
      pub fn poll(&mut self) -> Vec<Button> {
@@ -2919,7 +2939,7 @@ index 8547446..949ad38 100644
          let mut pressed = Vec::new();
          let reports = self.pro.reports();
          if let Some(gilrs) = &mut self.gilrs {
-@@ -85,7 +118,7 @@ impl Gamepads {
+@@ -85,7 +120,7 @@ impl Gamepads {
                  continue;
              }
              for (button, bound) in self.buttons.map() {
@@ -2928,7 +2948,7 @@ index 8547446..949ad38 100644
                      state.buttons.set(button, true);
                  }
              }
-@@ -165,3 +198,21 @@ mod tests {
+@@ -165,3 +200,21 @@ mod tests {
          assert_eq!((applied.circle_x, applied.circle_y, applied.touch), (1.0, 0.0, Some((1, 2))));
      }
  }
@@ -5498,7 +5518,7 @@ index 0000000..567a4a9
 +}
 diff --git a/crates/zakuro/src/games/sticker_star.rs b/crates/zakuro/src/games/sticker_star.rs
 new file mode 100644
-index 0000000..d4467fa
+index 0000000..018755e
 --- /dev/null
 +++ b/crates/zakuro/src/games/sticker_star.rs
 @@ -0,0 +1,3456 @@
@@ -8686,7 +8706,7 @@ index 0000000..d4467fa
 +    program_id: PROGRAM_ID,
 +    name: "Paper Mario: Sticker Star",
 +    launcher_id: "sticker-star-pc",
-+    version: "1.0.0",
++    version: "1.1.3",
 +    remaster: REMASTER,
 +    cheats: CHEATS,
 +    achievements: ACHIEVEMENTS,
@@ -11718,7 +11738,7 @@ index c35a919..aafcfd7 100644
              ctx.clone(),
              ViewportId::ROOT,
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..6df50e6 100644
+index 301e984..a9cf57f 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -1,8 +1,11 @@
@@ -11869,7 +11889,15 @@ index 301e984..6df50e6 100644
      let data_dir = options.data.clone().map(PathBuf::from).or_else(default_data_dir);
      if let Some(dir) = &data_dir {
          report::to_file(dir);
-@@ -121,7 +225,18 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -93,6 +197,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+     }
+ 
+     let mut app = App {
++        own_game: (options.rom.is_none() && !options.test_pattern && cfg!(not(target_os = "android"))).then_some(false),
+         keyboard: Keyboard::new(settings.keys.clone()),
+         gamepads: gamepad::Gamepads::new(settings.pad.clone()),
+         scale: options.scale.unwrap_or(settings.scale).max(1),
+@@ -121,7 +226,18 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          window: None,
          audio: None,
          mouse_down: false,
@@ -11888,7 +11916,7 @@ index 301e984..6df50e6 100644
          cursor: (0.0, 0.0),
          last_title_update: Instant::now(),
          next_frame: Instant::now(),
-@@ -143,13 +258,77 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -143,13 +259,77 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          dlp_own: None,
          wireless_reboot: None,
          maximized_before_full_screen: false,
@@ -11967,7 +11995,7 @@ index 301e984..6df50e6 100644
              if let Some(file) = app.options.state_save.clone() {
                  // written beside it first, so a state cut short never replaces a whole one
                  let partial = PathBuf::from(format!("{file}.new"));
-@@ -178,6 +357,9 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -178,6 +358,9 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
      };
      app.apply_volume();
  
@@ -11977,7 +12005,7 @@ index 301e984..6df50e6 100644
      let event_loop = EventLoop::new().expect("create an event loop");
      event_loop.set_control_flow(ControlFlow::Poll);
      if let Err(error) = event_loop.run_app(&mut app) {
-@@ -203,15 +385,21 @@ fn show_folder(folder: &Path) {
+@@ -203,15 +386,21 @@ fn show_folder(folder: &Path) {
  
  /// the system's place for a program's data
  fn default_data_dir() -> Option<PathBuf> {
@@ -12007,7 +12035,7 @@ index 301e984..6df50e6 100644
  }
  
  /// how long ago a state was saved, like a person would say it
-@@ -319,17 +507,426 @@ fn paint_test_pattern(config: Config) -> System {
+@@ -319,17 +508,437 @@ fn paint_test_pattern(config: Config) -> System {
      system
  }
  
@@ -12064,10 +12092,18 @@ index 301e984..6df50e6 100644
 +    // ZAKURO_FAST_TEXT=1 presses A while people talk on the field, as the menu's fast text does
 +    let fast_text = std::env::var_os("ZAKURO_FAST_TEXT").is_some();
 +    let mut talking = false;
-+    // ZAKURO_AUTOBLOCK=1 presses A for 3 frames on each block cue, to see if the cue's timed for a block
-+    let (autoblock, mut auto_press) = (std::env::var_os("ZAKURO_AUTOBLOCK").is_some(), 0u32);
++    // ZAKURO_AUTOBLOCK=n presses A for 3 frames n frames after each block cue starts (1: right away), to see if the
++    // cue's timed for a block
++    let autoblock_after: Option<u32> = std::env::var("ZAKURO_AUTOBLOCK").ok().map(|n| n.parse::<u32>().unwrap_or(1).max(1));
++    let (autoblock, mut auto_press, mut auto_wait) = (autoblock_after.is_some(), 0u32, 0u32);
      for _ in 0..frames {
 +        let mut input = zakuro_core::services::hid::InputState::default();
++        if auto_wait > 0 {
++            auto_wait -= 1;
++            if auto_wait == 0 {
++                auto_press = 3;
++            }
++        }
 +        if auto_press > 0 {
 +            auto_press -= 1;
 +            input.buttons |= zakuro_core::services::hid::PadState::A;
@@ -12168,7 +12204,10 @@ index 301e984..6df50e6 100644
 +                    qol::remaster::Request::Cue => {
 +                        println!("frame {ran}: qol cue");
 +                        if autoblock {
-+                            auto_press = 3;
++                            match autoblock_after.unwrap_or(1) {
++                                1 => auto_press = 3,
++                                n => auto_wait = n - 1,
++                            }
 +                        }
 +                    }
 +                    qol::remaster::Request::EnemyHp(enemies) => {
@@ -12435,7 +12474,7 @@ index 301e984..6df50e6 100644
      let elapsed = start.elapsed();
      println!("{outcome:?} after {ran} frames in {elapsed:.2?}");
      println!(
-@@ -345,6 +942,44 @@ fn run_headless(system: &mut System, frames: u64) {
+@@ -345,6 +954,44 @@ fn run_headless(system: &mut System, frames: u64) {
      }
  }
  
@@ -12480,7 +12519,7 @@ index 301e984..6df50e6 100644
  /// a game being played
  struct Running {
      system: System,
-@@ -388,12 +1023,39 @@ impl Running {
+@@ -388,12 +1035,42 @@ impl Running {
      }
  }
  
@@ -12511,6 +12550,9 @@ index 301e984..6df50e6 100644
 +
  struct App {
      options: cli::Options,
++    /// started w/o a game: looking in the library for the one this build's made for (Some(asked) while looking,
++    /// asked once the player's been asked for its folder)
++    own_game: Option<bool>,
      /// the settings as the user left them, those get saved
      settings: Settings,
      /// the settings in force, what the running game has of its own over the general ones, which is all there is w/o a game
@@ -12520,7 +12562,7 @@ index 301e984..6df50e6 100644
      linked: Option<Linked>,
      /// what the program built on Zakuro shows over the game, and the line it keeps in the corner now
      overlay: Option<Box<dyn GameOverlay>>,
-@@ -425,6 +1087,25 @@ struct App {
+@@ -425,6 +1102,25 @@ struct App {
      top_shape: settings::TopShape,
      /// the left button is down, and where the pointer is, in window pixels
      mouse_down: bool,
@@ -12546,7 +12588,7 @@ index 301e984..6df50e6 100644
      /// where the pointer was when the right button went down, it tilts the console while held
      tilting_from: Option<(f32, f32)>,
      cursor: (f32, f32),
-@@ -467,6 +1148,31 @@ struct App {
+@@ -467,6 +1163,31 @@ struct App {
      wireless_reboot: Option<[u8; 16]>,
      /// the window was maximized when it went full screen, leaving full screen brings that back
      maximized_before_full_screen: bool,
@@ -12578,7 +12620,7 @@ index 301e984..6df50e6 100644
      /// the layout or the scale changed while the window was full screen, which kept its size,
      /// so leaving full screen fits the window to them
      resize_after_full_screen: bool,
-@@ -516,13 +1222,39 @@ fn skips_showing(playing: bool, behind: bool, waits: bool, skipped: u32) -> bool
+@@ -516,13 +1237,39 @@ fn skips_showing(playing: bool, behind: bool, waits: bool, skipped: u32) -> bool
  }
  
  /// what the player is told when the 3D can't be drawn on the GPU
@@ -12619,7 +12661,7 @@ index 301e984..6df50e6 100644
              return;
          }
  
-@@ -547,7 +1279,7 @@ impl ApplicationHandler for App {
+@@ -547,7 +1294,7 @@ impl ApplicationHandler for App {
          match backend {
              Ok((window, mut backend)) => {
                  log::info!("presenting with the {} backend", backend.name());
@@ -12628,7 +12670,7 @@ index 301e984..6df50e6 100644
                  backend.set_orientation(self.orientation.screen_orientation());
                  backend.set_top_width(self.active.top_shape.width());
                  backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
-@@ -568,7 +1300,35 @@ impl ApplicationHandler for App {
+@@ -568,7 +1315,35 @@ impl ApplicationHandler for App {
          }
      }
  
@@ -12664,7 +12706,7 @@ index 301e984..6df50e6 100644
          // Tab is fast forward while a game runs, not a key for moving the UI's focus around
          let (tab, repeat) = match &event {
              WindowEvent::KeyboardInput { event, .. } => (event.physical_key == PhysicalKey::Code(KeyCode::Tab), event.repeat),
-@@ -601,6 +1361,9 @@ impl ApplicationHandler for App {
+@@ -601,6 +1376,9 @@ impl ApplicationHandler for App {
              WindowEvent::MouseInput { state, button, .. } => {
                  if button == MouseButton::Left {
                      self.mouse_down = state == ElementState::Pressed && !self.pointer_taken(consumed);
@@ -12674,11 +12716,25 @@ index 301e984..6df50e6 100644
                      self.touch();
                  }
                  if button == MouseButton::Right {
-@@ -620,12 +1383,333 @@ impl ApplicationHandler for App {
+@@ -620,12 +1398,347 @@ impl ApplicationHandler for App {
      }
  
      fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
 -        if let Some(window) = &self.window {
++        // ZAKURO_PANEL_PAGE=section[:row], for pictures of the menu: once the game runs, its Remaster tab opens on that
++        // section with that row picked
++        static PANEL_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++        if self.game.is_some() && self.remaster.is_some() && !PANEL_SHOWN.load(std::sync::atomic::Ordering::Relaxed) {
++            if let Ok(spec) = std::env::var("ZAKURO_PANEL_PAGE") {
++                PANEL_SHOWN.store(true, std::sync::atomic::Ordering::Relaxed);
++                let mut parts = spec.split(':').map(|part| part.parse::<usize>().unwrap_or(0));
++                let (section, row) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
++                self.open_panel();
++                self.pad_panel.open_tab(pad_panel::Tab::Remaster);
++                self.pad_panel.enter(pad_panel::Page::Section(section), String::new());
++                self.pad_panel.row = row;
++            }
++        }
 +        if let Some(window) = self.window.as_ref().filter(|_| !self.suspended) {
              window.request_redraw();
          }
@@ -13009,7 +13065,7 @@ index 301e984..6df50e6 100644
  impl App {
      /// the id of the running game, none w/o one or w/ the test pattern
      fn program_id(&self) -> Option<u64> {
-@@ -644,6 +1728,7 @@ impl App {
+@@ -644,6 +1757,7 @@ impl App {
              find_recompiled: !interpret,
              hardware_renderer: self.options.hardware_rasterizer.unwrap_or(settings.hardware_rasterizer),
              texture_packs: settings.texture_packs,
@@ -13017,7 +13073,51 @@ index 301e984..6df50e6 100644
              interpolate: settings.frame_interpolation,
              enhancements: settings
                  .enhancements
-@@ -689,6 +1774,9 @@ impl App {
+@@ -659,6 +1773,43 @@ impl App {
+         }
+     }
+ 
++    /// started w/o a game (the Linux AppImage, the Mac app, zakuro alone): plays the game this build's made for when
++    /// the library has it, rather than showing the library, which can list other games made w/ Zakuro.
++    /// w/o it there, asks once for the folder it's in
++    fn find_own_game(&mut self) {
++        let Some(asked) = self.own_game else { return };
++        if self.game.is_some() {
++            self.own_game = None;
++            return;
++        }
++        if self.library.is_scanning() {
++            return;
++        }
++        let ours = self.library.games.iter().find(|game| game.problem.is_none() && (games::profile(game.program_id).is_some() || game.name.contains("Sticker Star"))).map(|game| game.path.clone());
++        if let Some(path) = ours {
++            self.own_game = None;
++            log::info!("started w/o a game, playing {}", path.display());
++            if let Err(error) = self.play(&path) {
++                log::warn!("couldn't start {}: {error}", path.display());
++            }
++            return;
++        }
++        if asked {
++            self.own_game = None;
++            self.menus.toast = Some(("Paper Mario: Sticker Star isn't in this folder. Pick the one with your game.".to_owned(), Instant::now()));
++            return;
++        }
++        self.own_game = Some(true);
++        #[cfg(not(target_os = "android"))]
++        if let Some(folder) = rfd::FileDialog::new().set_title("Where your Paper Mario: Sticker Star game is").pick_folder() {
++            self.settings.games = Some(folder.clone());
++            self.settings.save();
++            self.library.scan(&folder);
++            return;
++        }
++        self.own_game = None;
++    }
++
+     /// starts what the command line asks for, the test pattern or a game
+     fn start(&mut self) {
+         if self.options.test_pattern {
+@@ -689,6 +1840,9 @@ impl App {
      /// starts the game at path in place of any other, w/ what it has of its own in the settings
      fn play(&mut self, path: &Path) -> Result<(), String> {
          // the old game and what it holds on the GPU go first, its sound too, and the overlay's line about it
@@ -13027,7 +13127,7 @@ index 301e984..6df50e6 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(audio) = &self.audio {
-@@ -701,9 +1789,21 @@ impl App {
+@@ -701,9 +1855,21 @@ impl App {
          let known = self.library.games.iter().find(|game| game.path == path && game.problem.is_none()).map(|game| game.program_id);
          let program_id = known.or_else(|| Some(zakuro_fs::Title::load(path).ok()?.program_id()));
          self.active = self.settings.for_game(program_id);
@@ -13049,7 +13149,7 @@ index 301e984..6df50e6 100644
          }
          self.apply_layout();
          started
-@@ -724,6 +1824,10 @@ impl App {
+@@ -724,6 +1890,10 @@ impl App {
              config.dlc = dlc.into_iter().map(|dlc| dlc.path).collect();
              config.dlp_child = dlp_child.map(|child| child.path);
          }
@@ -13060,7 +13160,7 @@ index 301e984..6df50e6 100644
          // a recording starts the clock at a known time, for playing it back
          let record = std::env::var_os("ZAKURO_RECORD").map(PathBuf::from);
          let clock = zakuro_core::memory::config::host_clock();
-@@ -753,6 +1857,8 @@ impl App {
+@@ -753,6 +1923,8 @@ impl App {
              .or_else(|| Some(library::Smdh::parse(system.title.as_ref()?.exefs_file("icon")?)?.name).filter(|name| !name.is_empty()))
              .or_else(|| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
              .unwrap_or_default();
@@ -13069,7 +13169,7 @@ index 301e984..6df50e6 100644
          let mut game = Running::new(system, path.to_owned(), name);
          game.replay = replay;
          if let Some(record) = record {
-@@ -798,6 +1904,9 @@ impl App {
+@@ -798,6 +1970,9 @@ impl App {
      }
  
      fn back_to_library(&mut self) {
@@ -13079,7 +13179,7 @@ index 301e984..6df50e6 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(room) = &self.room {
-@@ -810,6 +1919,7 @@ impl App {
+@@ -810,6 +1985,7 @@ impl App {
          self.keyboard.release();
          // what the game had of its own goes w/ it
          self.active = self.settings.clone();
@@ -13087,7 +13187,7 @@ index 301e984..6df50e6 100644
          self.apply_layout();
      }
  
-@@ -822,6 +1932,7 @@ impl App {
+@@ -822,6 +1998,7 @@ impl App {
          }
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -13095,7 +13195,7 @@ index 301e984..6df50e6 100644
          self.apply_layout();
      }
  
-@@ -847,6 +1958,45 @@ impl App {
+@@ -847,6 +2024,45 @@ impl App {
              // fast forward while it's held
              self.fast_forward_key = pressed && self.game.is_some();
          }
@@ -13141,7 +13241,7 @@ index 301e984..6df50e6 100644
          if pressed && !event.repeat {
              match code {
                  KeyCode::Escape if self.game.is_some() => {
-@@ -863,6 +2013,10 @@ impl App {
+@@ -863,6 +2079,10 @@ impl App {
                  KeyCode::F11 => self.toggle_fullscreen(),
                  KeyCode::F5 if self.game.is_some() => self.save_state(),
                  KeyCode::F8 if self.game.is_some() => self.load_state(),
@@ -13152,7 +13252,7 @@ index 301e984..6df50e6 100644
                  _ => {}
              }
          }
-@@ -882,12 +2036,52 @@ impl App {
+@@ -882,12 +2102,52 @@ impl App {
  
      /// takes in the controllers' buttons, a binding waiting for one takes it, and Home opens and closes the menu over the game
      fn poll_gamepads(&mut self) {
@@ -13205,7 +13305,7 @@ index 301e984..6df50e6 100644
              } else if button == gilrs::Button::Mode && self.game.is_some() {
                  self.menus.menu_open = !self.menus.menu_open;
                  self.keyboard.release();
-@@ -895,6 +2089,20 @@ impl App {
+@@ -895,6 +2155,20 @@ impl App {
          }
      }
  
@@ -13226,7 +13326,7 @@ index 301e984..6df50e6 100644
      /// is the pointer busy w/ something other than the game
      fn pointer_taken(&self, consumed: bool) -> bool {
          consumed || self.game.is_none() || self.menus.menu_open || self.gui.as_ref().is_some_and(Gui::wants_pointer)
-@@ -904,7 +2112,10 @@ impl App {
+@@ -904,7 +2178,10 @@ impl App {
      fn touch(&mut self) {
          let Some(window) = &self.window else { return };
          let size = window.inner_size();
@@ -13238,7 +13338,7 @@ index 301e984..6df50e6 100644
          // w/ the top screen alone there's nothing to touch
          let Some(bottom) = bottom else {
              self.keyboard.touch(None);
-@@ -915,12 +2126,16 @@ impl App {
+@@ -915,12 +2192,16 @@ impl App {
          let inside = x >= 0.0 && y >= 0.0 && x < bottom.width && y < bottom.height;
          self.keyboard.touch((self.mouse_down && inside).then(|| {
              let (u, v) = (x / bottom.width, y / bottom.height);
@@ -13256,7 +13356,7 @@ index 301e984..6df50e6 100644
              (((u * 320.0) as u16).min(319), ((v * 240.0) as u16).min(239))
          }));
      }
-@@ -969,6 +2184,7 @@ impl App {
+@@ -969,6 +2250,7 @@ impl App {
      fn apply_settings(&mut self) {
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -13264,7 +13364,7 @@ index 301e984..6df50e6 100644
          if let Some(game) = &mut self.game {
              if game.system.gpu.interpolates() != self.active.frame_interpolation {
                  let on = game.system.set_interpolation(self.active.frame_interpolation);
-@@ -1036,6 +2252,12 @@ impl App {
+@@ -1036,6 +2318,12 @@ impl App {
          }
      }
  
@@ -13277,7 +13377,7 @@ index 301e984..6df50e6 100644
      /// puts the screens' arrangement and the window scale to use, sizing the window to them
      fn apply_layout(&mut self) {
          if let Some(backend) = &mut self.backend {
-@@ -1049,8 +2271,9 @@ impl App {
+@@ -1049,8 +2337,9 @@ impl App {
              self.layout = self.active.layout;
              self.orientation = self.active.orientation;
              self.top_shape = self.active.top_shape;
@@ -13288,7 +13388,7 @@ index 301e984..6df50e6 100644
                  backend.set_orientation(self.orientation.screen_orientation());
              }
              // a full screen or maximized window keeps its size, resizing it would take it out of that, full screen fits it on leaving
-@@ -1193,6 +2416,12 @@ impl App {
+@@ -1193,6 +2482,12 @@ impl App {
                      let folder = zakuro_core::mods::dir(data_dir, program_id);
                      let made = std::fs::create_dir_all(folder.join("romfs")).and_then(|()| std::fs::create_dir_all(folder.join("textures")));
                      match made {
@@ -13301,7 +13401,7 @@ index 301e984..6df50e6 100644
                          Ok(()) => show_folder(&folder),
                          Err(error) => self.menus.message = Some(format!("The mods folder can't be made: {error}")),
                      }
-@@ -1205,6 +2434,21 @@ impl App {
+@@ -1205,6 +2500,21 @@ impl App {
                  }
              }
              Action::CancelWaiting => self.waiting.clear(),
@@ -13323,7 +13423,7 @@ index 301e984..6df50e6 100644
              Action::ChooseFolder => {
                  if let Some(folder) = rfd::FileDialog::new().set_title("Where your games are").pick_folder() {
                      self.settings.games = Some(folder.clone());
-@@ -1227,6 +2471,7 @@ impl App {
+@@ -1227,6 +2537,7 @@ impl App {
                  }
                  self.dlp_own = None;
              }
@@ -13331,7 +13431,7 @@ index 301e984..6df50e6 100644
              Action::ChooseCameraPicture => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the cameras")
-@@ -1238,6 +2483,7 @@ impl App {
+@@ -1238,6 +2549,7 @@ impl App {
                      self.apply_settings();
                  }
              }
@@ -13339,9 +13439,11 @@ index 301e984..6df50e6 100644
              Action::ChooseBackground => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the library")
-@@ -1342,7 +2588,11 @@ impl App {
+@@ -1341,8 +2653,13 @@ impl App {
+             self.next_frame = now;
          }
          self.library.poll();
++        self.find_own_game();
          self.poll_jobs();
 +        #[cfg(target_os = "android")]
 +        self.android_events();
@@ -13351,7 +13453,7 @@ index 301e984..6df50e6 100644
          // a room that went away takes the game's local wireless w/ it
          if self.room.as_ref().is_some_and(|room| !room.open()) {
              self.leave_room();
-@@ -1352,12 +2602,39 @@ impl App {
+@@ -1352,12 +2669,39 @@ impl App {
  
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
@@ -13395,7 +13497,7 @@ index 301e984..6df50e6 100644
          if fast {
              // the output waits out fast forward instead of running dry
              if let Some(audio) = &self.audio {
-@@ -1384,8 +2661,12 @@ impl App {
+@@ -1384,8 +2728,12 @@ impl App {
          }
  
          self.next_frame += FRAME_TIME;
@@ -13409,7 +13511,7 @@ index 301e984..6df50e6 100644
                  // n frames in one frame's time, never more than a frame behind
                  Some(times) => (self.next_frame - FRAME_TIME + FRAME_TIME / times).max(Instant::now() - FRAME_TIME),
                  // nothing to wait for
-@@ -1424,7 +2705,12 @@ impl App {
+@@ -1424,7 +2772,12 @@ impl App {
              }
              if let Some(window) = &self.window {
                  let title = match &self.game {
@@ -13423,7 +13525,7 @@ index 301e984..6df50e6 100644
                      None => "Zakuro".to_owned(),
                  };
                  window.set_title(&title);
-@@ -1443,19 +2729,162 @@ impl App {
+@@ -1443,19 +2796,162 @@ impl App {
  
      /// runs one frame of the game
      fn emulate(&mut self) {
@@ -13588,7 +13690,7 @@ index 301e984..6df50e6 100644
          // the overlay reads the game the program was built on, not another one its library opened
          let ours = self.linked.as_ref().is_none_or(|linked| game.system.title.as_ref().is_some_and(|title| title.program_id() == linked.program_id()));
          if let Some(overlay) = self.overlay.as_mut().filter(|_| ours) {
-@@ -1611,6 +3040,11 @@ impl App {
+@@ -1611,6 +3107,11 @@ impl App {
      fn save_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -13600,7 +13702,7 @@ index 301e984..6df50e6 100644
          let Some(game) = &mut self.game else { return };
          let started = Instant::now();
          let saved = game.system.save_state().and_then(|bytes| {
-@@ -1622,6 +3056,8 @@ impl App {
+@@ -1622,6 +3123,8 @@ impl App {
          });
          match saved {
              Ok(()) => {
@@ -13609,7 +13711,7 @@ index 301e984..6df50e6 100644
                  log::info!("saved the state to {} in {:?}", path.display(), started.elapsed());
                  self.menus.toast = Some((format!("Saved to slot {slot}"), Instant::now()));
              }
-@@ -1635,17 +3071,25 @@ impl App {
+@@ -1635,17 +3138,25 @@ impl App {
      fn load_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -13637,7 +13739,7 @@ index 301e984..6df50e6 100644
                  self.menus.menu_open = false;
                  // the overlay's line was about the memory b4, the next frame gives the one about the state
                  self.overlay_corner = None;
-@@ -1658,6 +3102,768 @@ impl App {
+@@ -1658,6 +3169,768 @@ impl App {
          self.next_frame = Instant::now();
      }
  
@@ -14406,7 +14508,7 @@ index 301e984..6df50e6 100644
      /// the file of the running game's cheats
      fn cheats_path(&self) -> Option<PathBuf> {
          let program_id = self.game.as_ref()?.system.title.as_ref()?.program_id();
-@@ -1683,6 +3889,7 @@ impl App {
+@@ -1683,6 +3956,7 @@ impl App {
              .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
              .map(ago);
          let program_id = self.program_id();
@@ -14414,7 +14516,7 @@ index 301e984..6df50e6 100644
          let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
          let show_fps = self.settings.show_fps;
          let game = self.game.as_ref().map(|game| (game.name.clone(), game.fps, game.system.recompiled.is_some()));
-@@ -1701,6 +3908,8 @@ impl App {
+@@ -1701,6 +3975,8 @@ impl App {
              game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
          });
          let corner = self.overlay_corner.clone().filter(|_| game.is_some());
@@ -14423,7 +14525,7 @@ index 301e984..6df50e6 100644
          let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);
          let mut actions = Vec::new();
          let overlay = gui.frame(window, |ui| {
-@@ -1711,7 +3920,11 @@ impl App {
+@@ -1711,7 +3987,11 @@ impl App {
                          menus::corner(ui.ctx(), text);
                      }
                  }
@@ -14436,7 +14538,7 @@ index 301e984..6df50e6 100644
              }
              let own = program_id.is_some_and(|id| settings.has_own(id));
              actions.extend(menus.settings(ui.ctx(), settings, own));
-@@ -1725,6 +3938,12 @@ impl App {
+@@ -1725,6 +4005,12 @@ impl App {
              if let Some(request) = &keyboard {
                  actions.extend(menus.keyboard(ui.ctx(), request));
              }
@@ -14449,7 +14551,7 @@ index 301e984..6df50e6 100644
              actions.extend(menus.compiler_offer(ui.ctx()));
              menus.message(ui.ctx());
          });
-@@ -1833,6 +4052,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
+@@ -1833,6 +4119,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
  /// keeps the renderer kind referenced even when a backend feature is off
  const _: RendererKind = RendererKind::Software;
  
@@ -14461,7 +14563,7 @@ index 301e984..6df50e6 100644
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -1848,3 +4072,22 @@ mod tests {
+@@ -1848,3 +4139,22 @@ mod tests {
          assert!(!skips_showing(false, true, true, 0), "paused");
      }
  }
@@ -16175,10 +16277,156 @@ index 9f021d9..b96fae9 100644
      pub fn waits_for_display(&self) -> bool {
          match self {
 diff --git a/crates/zakuro/src/pro_controller.rs b/crates/zakuro/src/pro_controller.rs
-index 76f13aa..a1e244a 100644
+index 76f13aa..9dc4525 100644
 --- a/crates/zakuro/src/pro_controller.rs
 +++ b/crates/zakuro/src/pro_controller.rs
-@@ -132,6 +132,10 @@ impl Controllers {
+@@ -5,13 +5,21 @@
+ //! on macOS such a controller gets read here, straight from its reports, and gilrs's reading of it is left out while they come
+ //! nothing gets sent to it, the system keeps driving it
+ 
+-// the reports only get read on macOS, elsewhere only the tests parse them
+-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
++//! on Windows the same is done for Sony's DualSense and DualShock 4, which Windows' own controller layer (what gilrs
++//! reads there) often doesn't know: their reports are read here, and gilrs's reading of them left out while they come
++
++// the reports only get read on macOS and Windows, elsewhere only the tests parse them
++#![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+ 
+ use gilrs::Button;
+ 
+ pub const NINTENDO: u16 = 0x057E;
+ pub const PRO_CONTROLLER: u16 = 0x2009;
++pub const SONY: u16 = 0x054C;
++/// the DualSense and the DualSense Edge
++const DUALSENSES: [u16; 2] = [0x0CE6, 0x0DF2];
++/// the DualShock 4s, the first and second kind, and Sony's wireless adapter for them
++const DUALSHOCKS: [u16; 3] = [0x05C4, 0x09CC, 0x0BA0];
+ /// what the controllers made like it go by
+ const NAME: &str = "Pro Controller";
+ 
+@@ -20,6 +28,11 @@ pub fn is_pro_controller(vendor: Option<u16>, product: Option<u16>, name: &str)
+     (vendor == Some(NINTENDO) && product == Some(PRO_CONTROLLER)) || name == NAME
+ }
+ 
++/// is a controller a DualSense or a DualShock 4
++pub fn is_sony_pad(vendor: Option<u16>, product: Option<u16>) -> bool {
++    vendor == Some(SONY) && product.is_some_and(|product| DUALSENSES.contains(&product) || DUALSHOCKS.contains(&product))
++}
++
+ /// the buttons in a full report, the byte after the report id each is in, its bit and the button it is,
+ /// by where it sits as gilrs names them
+ /// the Switch's A, B, X and Y are where the 3DS has them
+@@ -51,6 +64,8 @@ const FIRST_REACH: f32 = 1000.0;
+ /// what a full report says, the buttons held plus the left and right sticks, x and y from -1 to 1, up positive
+ #[derive(Debug, Clone, Default, PartialEq)]
+ pub struct Report {
++    /// whose controller, Nintendo's or Sony's
++    pub vendor: u16,
+     pub buttons: Vec<Button>,
+     pub left: [f32; 2],
+     pub right: [f32; 2],
+@@ -91,16 +106,77 @@ pub fn parse(report: &[u8], calibration: &mut Calibration) -> Option<Report> {
+     };
+     let ((lx, ly), (rx, ry)) = (stick(6), stick(9));
+     Some(Report {
++        vendor: NINTENDO,
+         buttons,
+         left: [calibration.axis(0, lx), calibration.axis(1, ly)],
+         right: [calibration.axis(2, rx), calibration.axis(3, ry)],
+     })
+ }
+ 
++/// what a Sony controller's input report says (product its id), none for any other report.
++/// both kinds have the sticks first (8 bits each, 128 at rest, down growing), then the DualSense its triggers and a
++/// counter, then three bytes of buttons: the d pad as a direction 0 (up) to 7 going clockwise (8 none) w/ the face
++/// buttons over it, the shoulders and the small buttons, the PS button
++pub fn parse_sony(report: &[u8], product: u16) -> Option<Report> {
++    let dualsense = DUALSENSES.contains(&product);
++    // where the sticks start and the buttons are, by report: over USB 0x01, over Bluetooth 0x31 (DualSense) and 0x11
++    // (DualShock 4) w/ a byte or two more in front, and the DualSense's short Bluetooth report 0x01 laid out like a DualShock 4's
++    let (sticks, buttons) = match (report.first()?, dualsense, report.len()) {
++        (0x01, true, 64..) => (1, 8),
++        (0x31, true, 12..) => (2, 9),
++        (0x01, _, 10..) => (1, 5),
++        (0x11, false, 10..) => (3, 7),
++        _ => return None,
++    };
++    if report.len() < buttons + 3 {
++        return None;
++    }
++    let (faces, shoulders, home) = (report[buttons], report[buttons + 1], report[buttons + 2]);
++    let mut held = Vec::new();
++    // the d pad's direction, the diagonals holding both its sides
++    let directions: [&[Button]; 8] = [
++        &[Button::DPadUp],
++        &[Button::DPadUp, Button::DPadRight],
++        &[Button::DPadRight],
++        &[Button::DPadDown, Button::DPadRight],
++        &[Button::DPadDown],
++        &[Button::DPadDown, Button::DPadLeft],
++        &[Button::DPadLeft],
++        &[Button::DPadUp, Button::DPadLeft],
++    ];
++    if let Some(pad) = directions.get((faces & 0x0F) as usize) {
++        held.extend_from_slice(pad);
++    }
++    // square, cross, circle, triangle by where they sit
++    let bits = [
++        (faces, 0x10, Button::West),
++        (faces, 0x20, Button::South),
++        (faces, 0x40, Button::East),
++        (faces, 0x80, Button::North),
++        (shoulders, 0x01, Button::LeftTrigger),
++        (shoulders, 0x02, Button::RightTrigger),
++        (shoulders, 0x04, Button::LeftTrigger2),
++        (shoulders, 0x08, Button::RightTrigger2),
++        (shoulders, 0x10, Button::Select),
++        (shoulders, 0x20, Button::Start),
++        (shoulders, 0x40, Button::LeftThumb),
++        (shoulders, 0x80, Button::RightThumb),
++        (home, 0x01, Button::Mode),
++    ];
++    held.extend(bits.iter().filter(|&&(byte, bit, _)| byte & bit != 0).map(|&(.., button)| button));
++    let axis = |at: usize| ((report[at] as f32 - 128.0) / 127.0).clamp(-1.0, 1.0);
++    Some(Report {
++        vendor: SONY,
++        buttons: held,
++        left: [axis(sticks), -axis(sticks + 1)],
++        right: [axis(sticks + 2), -axis(sticks + 3)],
++    })
++}
++
+ /// the Pro Controllers read from their reports, the latest of each
+ #[derive(Default)]
+ pub struct Controllers {
+-    #[cfg(target_os = "macos")]
++    #[cfg(any(target_os = "macos", windows))]
+     latest: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, (Report, std::time::Instant)>>>,
+ }
+ 
+@@ -111,9 +187,10 @@ impl Controllers {
+         controllers
+     }
+ 
+-    /// starts looking for them, on macOS only, where the system puts them in the mode gilrs can't read
++    /// starts looking for them, on macOS (Pro Controllers, which the system puts in the mode gilrs can't read) and
++    /// Windows (Sony's)
+     fn watch(&self) {
+-        #[cfg(target_os = "macos")]
++        #[cfg(any(target_os = "macos", windows))]
+         {
+             let latest = self.latest.clone();
+             if let Err(error) = std::thread::Builder::new().name("pro controllers".into()).spawn(move || reader::watch(&latest)) {
+@@ -124,7 +201,7 @@ impl Controllers {
+ 
+     /// the latest report of each controller sending full reports now
+     pub fn reports(&self) -> Vec<Report> {
+-        #[cfg(target_os = "macos")]
++        #[cfg(any(target_os = "macos", windows))]
+         {
+             // a controller whose reports stopped (gone, or back to the simple mode gilrs reads) is gilrs's again
+             let fresh = std::time::Duration::from_millis(500);
+@@ -132,18 +209,27 @@ impl Controllers {
                  return latest.values().filter(|(_, at)| at.elapsed() < fresh).map(|(report, _)| report.clone()).collect();
              }
          }
@@ -16189,6 +16437,127 @@ index 76f13aa..a1e244a 100644
          Vec::new()
      }
  }
+ 
+-#[cfg(target_os = "macos")]
++#[cfg(any(target_os = "macos", windows))]
+ mod reader {
+     use std::collections::BTreeMap;
+     use std::sync::atomic::{AtomicBool, Ordering};
+     use std::sync::{Arc, Mutex};
+     use std::time::{Duration, Instant};
+ 
+-    use super::{is_pro_controller, parse, Calibration, Report};
++    use super::{is_pro_controller, is_sony_pad, parse, parse_sony, Calibration, Report};
++
++    /// the controllers read here: Pro Controllers on macOS, Sony's on Windows
++    fn wanted(vendor: u16, product: u16, name: &str) -> bool {
++        if cfg!(target_os = "macos") { is_pro_controller(Some(vendor), Some(product), name) } else { is_sony_pad(Some(vendor), Some(product)) }
++    }
+ 
+     type Latest = Arc<Mutex<BTreeMap<String, (Report, Instant)>>>;
+ 
+@@ -160,7 +246,7 @@ mod reader {
+         loop {
+             reading.retain(|_, alive| alive.load(Ordering::Relaxed));
+             for info in api.device_list() {
+-                if !is_pro_controller(Some(info.vendor_id()), Some(info.product_id()), info.product_string().unwrap_or("")) {
++                if !wanted(info.vendor_id(), info.product_id(), info.product_string().unwrap_or("")) {
+                     continue;
+                 }
+                 let path = info.path().to_string_lossy().into_owned();
+@@ -170,11 +256,11 @@ mod reader {
+                 match api.open_path(info.path()) {
+                     Ok(device) => {
+                         let alive = Arc::new(AtomicBool::new(true));
+-                        let (latest, keep, name) = (latest.clone(), alive.clone(), path.clone());
+-                        let started = std::thread::Builder::new().name("pro controller".into()).spawn(move || read(device, &name, &latest, &keep));
++                        let (latest, keep, name, product) = (latest.clone(), alive.clone(), path.clone(), info.product_id());
++                        let started = std::thread::Builder::new().name("pro controller".into()).spawn(move || read(device, product, &name, &latest, &keep));
+                         match started {
+                             Ok(_) => {
+-                                log::info!("reading a Pro Controller from its reports");
++                                log::info!("reading a controller from its reports, {} {:04x}:{:04x}", info.product_string().unwrap_or("?"), info.vendor_id(), product);
+                                 reading.insert(path, alive);
+                             }
+                             Err(error) => log::warn!("could not start reading a Pro Controller, {error}"),
+@@ -191,21 +277,23 @@ mod reader {
+     }
+ 
+     /// reads a controller till it goes away
+-    fn read(device: hidapi::HidDevice, path: &str, latest: &Latest, alive: &AtomicBool) {
++    fn read(device: hidapi::HidDevice, product: u16, path: &str, latest: &Latest, alive: &AtomicBool) {
++        let sony = is_sony_pad(Some(super::SONY), Some(product));
+         let mut calibration = Calibration::default();
+         let mut buffer = [0u8; 64];
+         loop {
+             match device.read_timeout(&mut buffer, 500) {
+                 Ok(0) => {}
+                 Ok(length) => {
+-                    if let Some(report) = parse(&buffer[..length], &mut calibration) {
++                    let report = if sony { parse_sony(&buffer[..length], product) } else { parse(&buffer[..length], &mut calibration) };
++                    if let Some(report) = report {
+                         if let Ok(mut latest) = latest.lock() {
+                             latest.insert(path.to_owned(), (report, Instant::now()));
+                         }
+                     }
+                 }
+                 Err(error) => {
+-                    log::info!("a Pro Controller went away, {error}");
++                    log::info!("a controller read from its reports went away, {error}");
+                     break;
+                 }
+             }
+@@ -239,7 +327,7 @@ mod tests {
+         let mut calibration = Calibration::default();
+         for timer in 0..=255 {
+             let parsed = parse(&report(timer, [0; 3], (2048, 2048), (2048, 2048)), &mut calibration).unwrap();
+-            assert_eq!(parsed, Report::default(), "timer {timer}");
++            assert_eq!(parsed, Report { vendor: NINTENDO, ..Report::default() }, "timer {timer}");
+         }
+     }
+ 
+@@ -270,6 +358,41 @@ mod tests {
+         assert_eq!(parse(&[0x30, 0], &mut calibration), None);
+     }
+ 
++    #[test]
++    fn sony_reports_read_over_usb_and_bluetooth() {
++        // a DualSense over USB: left stick pushed right and up, cross and L1, d pad down-left
++        let mut usb = vec![0u8; 64];
++        usb[..11].copy_from_slice(&[0x01, 255, 0, 128, 128, 0, 0, 7, 0x20 | 5, 0x01, 0x00]);
++        let report = parse_sony(&usb, 0x0CE6).unwrap();
++        assert_eq!(report.vendor, SONY);
++        assert_eq!(report.left, [1.0, 1.0]);
++        assert_eq!(report.right, [0.0, 0.0]);
++        for button in [Button::South, Button::LeftTrigger, Button::DPadDown, Button::DPadLeft] {
++            assert!(report.buttons.contains(&button), "{button:?} in {:?}", report.buttons);
++        }
++        assert_eq!(report.buttons.len(), 4);
++        // the same over Bluetooth's full report, a byte further on
++        let mut bluetooth = vec![0u8; 78];
++        bluetooth[0] = 0x31;
++        bluetooth[1..12].copy_from_slice(&usb[..11]);
++        assert_eq!(parse_sony(&bluetooth, 0x0CE6), Some(report));
++        // a DualShock 4 over USB: circle and options, the d pad let go, the PS button
++        let mut ds4 = vec![0u8; 64];
++        ds4[..8].copy_from_slice(&[0x01, 128, 128, 128, 0, 0x40 | 8, 0x20, 0x01]);
++        let report = parse_sony(&ds4, 0x09CC).unwrap();
++        assert_eq!(report.buttons, vec![Button::East, Button::Start, Button::Mode]);
++        assert_eq!(report.right, [0.0, 1.0]);
++        // and over Bluetooth, two bytes further on
++        let mut ds4_bluetooth = vec![0u8; 78];
++        ds4_bluetooth[0] = 0x11;
++        ds4_bluetooth[3..10].copy_from_slice(&ds4[1..8]);
++        assert_eq!(parse_sony(&ds4_bluetooth, 0x09CC).unwrap().buttons, vec![Button::East, Button::Start, Button::Mode]);
++        // other reports and other controllers are no input
++        assert_eq!(parse_sony(&[0x05, 0, 0], 0x0CE6), None);
++        assert!(!is_sony_pad(Some(SONY), Some(0x1234)));
++        assert!(is_sony_pad(Some(SONY), Some(0x0CE6)));
++    }
++
+     #[test]
+     fn pro_controllers_are_told_by_ids_or_name() {
+         assert!(is_pro_controller(Some(NINTENDO), Some(PRO_CONTROLLER), "Wireless Gamepad"));
 diff --git a/crates/zakuro/src/qol/achievements.rs b/crates/zakuro/src/qol/achievements.rs
 new file mode 100644
 index 0000000..36d2211
@@ -16353,10 +16722,10 @@ index 0000000..36d2211
 +}
 diff --git a/crates/zakuro/src/qol/launcher_link.rs b/crates/zakuro/src/qol/launcher_link.rs
 new file mode 100644
-index 0000000..7dc29e4
+index 0000000..af5954d
 --- /dev/null
 +++ b/crates/zakuro/src/qol/launcher_link.rs
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,270 @@
 +//! the channel to RecompLauncher for Recomp Achievements (github.com/elripalda/RecompAchievements, docs/SPEC.md, version 1):
 +//! the launcher starts the game w/ RL_SESSION naming a pipe, each side sends one JSON object a line
 +//! this is an "events" recomp: Zakuro's own code decides an achievement is earned and fires its event name,
@@ -16364,7 +16733,7 @@ index 0000000..7dc29e4
 +//! started w/o the launcher it does nothing, but for RL_ACH_TEST=1, which writes what it would send to rl_achievements_test.log
 +
 +use std::collections::VecDeque;
-+use std::io::{BufRead, BufReader, Write};
++use std::io::Write;
 +use std::sync::mpsc::{Receiver, TryRecvError};
 +use std::time::{Duration, Instant};
 +
@@ -16379,7 +16748,9 @@ index 0000000..7dc29e4
 +    session: Option<String>,
 +    game: String,
 +    version: String,
-+    pipe: Option<std::fs::File>,
++    /// the lines for the launcher go to a thread of their own that writes them, so a launcher slow to read never
++    /// holds the game up; it says when the pipe broke
++    pipe: Option<(std::sync::mpsc::Sender<String>, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
 +    from_launcher: Option<Receiver<String>>,
 +    /// lines that matter, kept till they're sent, oldest first
 +    waiting: VecDeque<String>,
@@ -16403,6 +16774,55 @@ index 0000000..7dc29e4
 +    }
 +    out.push('"');
 +    out
++}
++
++/// passes on the launcher's lines till it goes away
++#[cfg(not(windows))]
++fn hear(reader: std::fs::File, send: std::sync::mpsc::Sender<String>) {
++    use std::io::{BufRead, BufReader};
++    for line in BufReader::new(reader).lines().map_while(Result::ok) {
++        if send.send(line).is_err() {
++            break;
++        }
++    }
++}
++
++/// same on Windows, where a read left waiting on the pipe holds up every write to it (one handle, opened w/o
++/// overlapped I/O, does one thing at a time), so the game froze saying hello: it reads only what's already there
++#[cfg(windows)]
++fn hear(mut reader: std::fs::File, send: std::sync::mpsc::Sender<String>) {
++    use std::io::Read;
++    use std::os::windows::io::AsRawHandle;
++    #[link(name = "kernel32")]
++    unsafe extern "system" {
++        fn PeekNamedPipe(pipe: *mut std::ffi::c_void, buffer: *mut std::ffi::c_void, size: u32, read: *mut u32, available: *mut u32, left: *mut u32) -> i32;
++    }
++    let mut partial = Vec::new();
++    loop {
++        let mut available = 0u32;
++        // SAFETY: the handle's the open pipe, owned by reader for the whole call, no buffer's asked for
++        let ok = unsafe { PeekNamedPipe(reader.as_raw_handle().cast(), std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut available, std::ptr::null_mut()) };
++        if ok == 0 {
++            return;
++        }
++        if available == 0 {
++            std::thread::sleep(Duration::from_millis(50));
++            continue;
++        }
++        let mut bytes = vec![0u8; available as usize];
++        let Ok(count) = reader.read(&mut bytes) else { return };
++        if count == 0 {
++            return;
++        }
++        partial.extend_from_slice(&bytes[..count]);
++        while let Some(end) = partial.iter().position(|&byte| byte == b'\n') {
++            let line: Vec<u8> = partial.drain(..=end).collect();
++            let line = String::from_utf8_lossy(&line).trim_end_matches(['\r', '\n']).to_owned();
++            if send.send(line).is_err() {
++                return;
++            }
++        }
++    }
 +}
 +
 +impl LauncherLink {
@@ -16440,14 +16860,20 @@ index 0000000..7dc29e4
 +        let Ok(pipe) = std::fs::OpenOptions::new().read(true).write(true).open(session) else { return };
 +        let Ok(reader) = pipe.try_clone() else { return };
 +        let (send, receive) = std::sync::mpsc::channel();
++        std::thread::spawn(move || hear(reader, send));
++        let (to_write, lines) = std::sync::mpsc::channel::<String>();
++        let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
++        let still = alive.clone();
 +        std::thread::spawn(move || {
-+            for line in BufReader::new(reader).lines().map_while(Result::ok) {
-+                if send.send(line).is_err() {
++            let mut pipe = pipe;
++            for line in lines {
++                if pipe.write_all(format!("{line}\n").as_bytes()).and_then(|()| pipe.flush()).is_err() {
++                    still.store(false, std::sync::atomic::Ordering::Relaxed);
 +                    break;
 +                }
 +            }
 +        });
-+        self.pipe = Some(pipe);
++        self.pipe = Some((to_write, alive));
 +        self.from_launcher = Some(receive);
 +        log::info!("recomp achievements: connected to RecompLauncher");
 +        let hello = format!(
@@ -16459,8 +16885,8 @@ index 0000000..7dc29e4
 +    }
 +
 +    fn write_now(&mut self, line: &str) -> bool {
-+        let Some(pipe) = &mut self.pipe else { return false };
-+        if pipe.write_all(format!("{line}\n").as_bytes()).and_then(|()| pipe.flush()).is_ok() {
++        let Some((pipe, alive)) = &self.pipe else { return false };
++        if alive.load(std::sync::atomic::Ordering::Relaxed) && pipe.send(line.to_owned()).is_ok() {
 +            true
 +        } else {
 +            log::info!("recomp achievements: the launcher went away, looking for it again");
@@ -16503,6 +16929,9 @@ index 0000000..7dc29e4
 +                match receive.try_recv() {
 +                    Ok(line) => {
 +                        if line.contains("\"t\":\"quiet\"") || line.contains("\"t\": \"quiet\"") {
++                            if !self.heard.quiet {
++                                log::info!("recomp achievements: the launcher shows the toasts");
++                            }
 +                            self.heard.quiet = true;
 +                        }
 +                    }
