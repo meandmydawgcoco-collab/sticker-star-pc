@@ -124,6 +124,12 @@ Zakuro's own layout options, and:
 | Row | Choices | Remaster default | What it does |
 | --- | --- | --- | --- |
 | 3D sharpness | 1x to 8x | Zakuro's | How many times the console's resolution the 3D is drawn at. Lower is faster. From the next start. |
+| Brightness | 70% to 200% | 100% | The whole picture brighter or darker, right away. Above 100% the brightest parts can turn plain white. |
+| Gamma | 0.8 to 2.2 | 1.0 | Above 1.0 brightens the dark and middle parts while white stays white: the better choice for a game that looks dark. |
+| Speaker bass cut | Off / On | Off | The game cuts everything under about 250 Hz from its music (a high-pass filter on the music, for the 3DS's tiny speakers), so it sounds thin. Off keeps the bass, like headphones; On is exactly what the console's speakers play. Right away. |
+
+These three are in every version of the game, the USA one too, and in Zakuro's settings window (Graphics and Sound).
+They're kept with the other settings in `settings.toml`.
 
 ## Save states tab
 

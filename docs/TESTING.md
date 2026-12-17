@@ -8,6 +8,18 @@ without a window, driven by scripts, with screenshots and memory reads checked a
 is marked PASS was actually seen working.** Things that were only written, or only tested with a
 simulated battle, say so.
 
+## Thin music (#8) and brightness (#7)
+
+| What | How it was checked | Result |
+| --- | --- | --- |
+| Why the music sounds thin | The emulated sound chip logged every filter the game puts on its sounds. From the title screen into World 1 and in Decalburg, the game puts a high-pass filter on the area's music (the two voices of the music stream): about -19 dB at 100 Hz, -7 dB at 200 Hz, nothing above 500 Hz. The title music gets a nearly flat filter instead. The game never asked whether headphones were in (no headphone call to the sound chip, and setting the system's headset flag changed nothing) | Found |
+| Speaker bass cut Off (the default) | The same cold start to World 1, recorded twice. Title music: identical. World 1 music under 150 Hz: -43 dB with the cut, -23 dB without (about 20 dB more bass), nothing clipped | PASS |
+| Brightness and Gamma | Display tab rows changed by scripted presses, saved in `settings.toml`. The real window captured at 100%, Gamma 1.6 and 140%: the top screen's average brightness 150, 178 and 196 of 255, the menus and mini map unchanged. Vulkan and OpenGL show the same | PASS |
+| Unit tests | `cargo test --release -p zakuro` and `-p zakuro-core` (two new ones for the bass cut) | PASS, 101 of 101 and 154 of 154 |
+
+Not checked: a real 3DS with headphones (why headphones bring the bass back there wasn't found), 3D (anaglyph and
+interlaced) with Brightness and Gamma changed, Android and macOS.
+
 ## Version 1.1: Android, macOS and Linux
 
 | System | Status |
