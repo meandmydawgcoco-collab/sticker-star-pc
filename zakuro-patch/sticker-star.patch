@@ -12196,7 +12196,7 @@ index 301e984..c0b61ba 100644
 +    }
 +    // --recompile <game> [update] [--download-compiler], RecompLauncher's setup step
 +    if args.get(1).is_some_and(|arg| arg == "--recompile") {
-+        let download = args.iter().any(|arg| arg == "--download-compiler");
++        let download = !args.iter().any(|arg| arg == "--no-download-compiler"); // launchers run this with no one to ask: a missing C compiler is downloaded (Zig)
 +        let files: Vec<&String> = args[2..].iter().filter(|arg| !arg.starts_with("--")).collect();
 +        let Some(rom) = files.first() else {
 +            eprintln!("zakuro: --recompile needs the game's file");
@@ -12213,7 +12213,7 @@ index 301e984..c0b61ba 100644
 +
 +    // zakuro --recompile-for-android <game> <folder> [--download-compiler]: the game's phone file, for the Android app
 +    if args.len() >= 4 && args[1] == "--recompile-for-android" {
-+        let download = args.iter().any(|arg| arg == "--download-compiler");
++        let download = !args.iter().any(|arg| arg == "--no-download-compiler"); // launchers run this with no one to ask: a missing C compiler is downloaded (Zig)
 +        std::process::exit(match recompile::for_android(Path::new(&args[2]), Path::new(&args[3]), download) {
 +            Ok(()) => 0,
 +            Err(error) => {
