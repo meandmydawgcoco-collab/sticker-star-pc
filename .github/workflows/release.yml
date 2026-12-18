@@ -82,8 +82,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Expand-Archive dist\Play-Sticker-Star-windows-x86_64.zip try
           $env:RUST_LOG = 'info'
-          .\try\zakuro.exe --test-pattern --headless 1 --mute
-          exit $LASTEXITCODE
+          # zakuro.exe is a window program, PowerShell waits for it and reads its exit code only thru Start-Process
+          $run = Start-Process -FilePath .\try\zakuro.exe -ArgumentList '--test-pattern', '--headless', '1', '--mute' -NoNewWindow -Wait -PassThru
+          exit $run.ExitCode
       - name: Linux
         if: runner.os == 'Linux'
         run: |
