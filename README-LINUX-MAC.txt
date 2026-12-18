@@ -42,3 +42,9 @@ For an Android phone: the app needs your game's "phone file" for full speed, whi
 
 Zakuro and 3dsrecomp are by fearkov (MIT, LICENSE-zakuro.txt). MoltenVK is by the Khronos Group (Apache 2.0).
 Paper Mario: Sticker Star is (c) Nintendo / Intelligent Systems. Not affiliated with Nintendo.
+
+REQUEST A FEATURE
+Is there something you'd like to see? Open an issue at
+https://github.com/meandmydawgcoco-collab/sticker-star-pc/issues/new
+and describe it. Feature requests are shared across all of these game ports,
+and we'll try to add them to every game, not just this one.
