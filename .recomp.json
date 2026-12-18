@@ -1,0 +1,37 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Paper Mario: Sticker Star",
+  "wikidata": "Q764736",
+  "system": "3DS",
+  "type": "recomp",
+  "status": "released",
+  "targets": [
+    "Windows",
+    "Linux",
+    "macOS",
+    "Android"
+  ],
+  "toolchain": [
+    "3dsrecomp",
+    "Zakuro"
+  ],
+  "approach": "The game's code recompiled to native code with 3dsrecomp, run on a patched Zakuro, with an optional Remaster layer",
+  "original": {
+    "region": "Europe",
+    "serial": "00040000000A5F00"
+  },
+  "launchers": [
+    {
+      "path": "recomplauncher.json"
+    }
+  ],
+  "help": [
+    "Playtesting and bug reports"
+  ],
+  "maintainers": [
+    {
+      "name": "meandmydawgcoco-collab",
+      "link": "https://github.com/meandmydawgcoco-collab"
+    }
+  ]
+}
