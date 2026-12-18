@@ -185,3 +185,7 @@ screenshot and `zakuro.log` ([where it is](#where-saves-mods-and-the-log-are)) a
 
 Zakuro and 3dsrecomp are by fearkov (MIT, `zakuro-patch/LICENSE-zakuro.txt`). This repo is MIT.
 Paper Mario: Sticker Star is © Nintendo / Intelligent Systems. Not affiliated with Nintendo.
+
+## Request a feature
+
+Is there something you'd like to see? [Open an issue](https://github.com/meandmydawgcoco-collab/sticker-star-pc/issues/new) and describe it. Feature requests are shared across all of these game ports, and we'll try to add them to every game, not just this one.
