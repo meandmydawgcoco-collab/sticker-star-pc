@@ -129,7 +129,7 @@ Zakuro's own layout options, and:
 | Speaker bass cut | Off / On | Off | The game cuts everything under about 250 Hz from its music (a high-pass filter on the music, for the 3DS's tiny speakers), so it sounds thin. Off keeps the bass, like headphones; On is exactly what the console's speakers play. Right away. |
 
 These three are in every version of the game, the USA one too, and in Zakuro's settings window (Graphics and Sound).
-They're kept with the other settings in `settings.toml`.
+They're kept with the other settings in `sticker-star-settings.toml`.
 
 ## Save states tab
 

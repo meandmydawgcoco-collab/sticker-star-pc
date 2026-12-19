@@ -19133,7 +19133,7 @@ index 6d8b6b7..33d6ca2 100644
      fn modules_are_cro_files_and_static_crs() {
          assert!(is_module("cro/Battle.cro") && is_module("Battle.CRO") && is_module("static.crs"));
 diff --git a/crates/zakuro/src/settings.rs b/crates/zakuro/src/settings.rs
-index 5f8d429..a275bbf 100644
+index 5f8d429..d3a32d4 100644
 --- a/crates/zakuro/src/settings.rs
 +++ b/crates/zakuro/src/settings.rs
 @@ -26,10 +26,11 @@ pub enum Screens {
@@ -19299,7 +19299,38 @@ index 5f8d429..a275bbf 100644
      }
  }
  
-@@ -830,3 +889,6 @@ mod tests {
+@@ -702,7 +761,10 @@ impl Settings {
+     /// the saved settings, or the defaults when there are none
+     pub fn load() -> Settings {
+         let Some(path) = path() else { return Settings::default() };
+-        match std::fs::read_to_string(&path) {
++        // the first start of this port: the settings Zakuro's ports shared until each had its own
++        let read = std::fs::read_to_string(&path)
++            .or_else(|_| std::fs::read_to_string(path.with_file_name("settings.toml")));
++        match read {
+             Ok(text) => toml::from_str(&text).unwrap_or_else(|error| {
+                 // kept aside, the next save would write over it
+                 let aside = path.with_extension("toml.bad");
+@@ -732,6 +794,9 @@ fn write(path: &Path, text: &str) -> std::io::Result<()> {
+     std::fs::write(path, text)
+ }
+ 
++/// this port's settings, a file of its own: other Zakuro-based ports keep theirs in settings.toml beside it
++const OWN_SETTINGS: &str = "sticker-star-settings.toml";
++
+ /// the system's place for a program's settings
+ fn path() -> Option<PathBuf> {
+     let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+@@ -742,7 +807,7 @@ fn path() -> Option<PathBuf> {
+     } else {
+         var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|home| home.join(".config")))
+     };
+-    dir.map(|dir| dir.join("zakuro").join("settings.toml"))
++    dir.map(|dir| dir.join("zakuro").join(OWN_SETTINGS))
+ }
+ 
+ #[cfg(test)]
+@@ -830,3 +895,6 @@ mod tests {
          assert_eq!(layout, Screens::Stacked);
      }
  }
