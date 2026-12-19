@@ -1,5 +1,11 @@
 # sticker-star-pc
 
+> [!WARNING]
+> **NEVER run random, untrusted PowerShell scripts from strangers.** Not from issues, comments, Discord or videos.
+> A command like `iex (irm ...)` downloads and runs a program from someone else's site, and can take over your PC.
+> This project never asks you to paste one: the only PowerShell it uses is in its own files and releases.
+> If a comment tells you to run one, don't, and report it.
+
 **Paper Mario: Sticker Star** (Nintendo 3DS) running natively on **Windows**, **Android**, **macOS** and **Linux**,
 with an optional **Remaster** layer: a live mini map, choose-your-target battles, timed blocks, battle rewards, level-ups, boss
 retry, autosave, a cheat menu, a list of what's left to find, and achievements.
