@@ -58,7 +58,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           apt-get update
-          apt-get install -y build-essential ca-certificates clang curl file git libasound2-dev libudev-dev libxkbcommon-x11-0 pkg-config x11-utils xvfb xz-utils zsync
+          apt-get install -y build-essential ca-certificates clang curl file git libasound2-dev libudev-dev libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0 libxrandr2 pkg-config x11-utils xvfb xz-utils zsync
           curl -fsSL https://sh.rustup.rs | sh -s -- -y
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v7
