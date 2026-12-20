@@ -58,7 +58,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           apt-get update
-          apt-get install -y build-essential ca-certificates clang curl file git libasound2-dev libudev-dev pkg-config xz-utils zsync
+          apt-get install -y build-essential ca-certificates clang curl file git libasound2-dev libudev-dev libxkbcommon-x11-0 pkg-config x11-utils xvfb xz-utils zsync
           curl -fsSL https://sh.rustup.rs | sh -s -- -y
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v7
@@ -91,6 +91,11 @@ jobs:
           scripts/make-release.sh ${{ steps.version.outputs.version }}
           export RUST_LOG=info
           APPIMAGE_EXTRACT_AND_RUN=1 dist/Play-Sticker-Star-linux-x86_64.AppImage --test-pattern --headless 1 --mute
+          # its window opens on a system without X11's keyboard library too (the AppImage catalog's test is one)
+          dpkg --remove --force-depends libxkbcommon-x11-0
+          Xvfb :9 -screen 0 1280x720x24 & sleep 2
+          DISPLAY=:9 APPIMAGE_EXTRACT_AND_RUN=1 timeout 15 dist/Play-Sticker-Star-linux-x86_64.AppImage --mute > window.log 2>&1 & sleep 10
+          DISPLAY=:9 xwininfo -root -tree | grep -q '"Zakuro"' || { cat window.log; echo "::error::the AppImage showed no window"; exit 1; }
           mkdir try && tar xzf dist/Play-Sticker-Star-linux-x86_64.tar.gz -C try
           try/Play-Sticker-Star-linux-x86_64/zakuro --test-pattern --headless 1 --mute
       - name: macOS

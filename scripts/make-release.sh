@@ -39,7 +39,8 @@ linux() {
     cp "$work/zakuro" "$work/$name/zakuro"
     tar -czf "$dist/$name.tar.gz" -C "$work" --owner=0 --group=0 "$name"
 
-    # the libraries the program needs are the ones every desktop system has, and the sound one has to be the system's own
+    # the libraries the program needs are the ones every desktop system has, and the sound one has to be the system's own;
+    # all but X11's keyboard one: a system without it (libxkbcommon-x11) closed before showing a window, so it comes along
     local tool=https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
     local runtime=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
     curl -fsSL --retry 3 -o "$work/appimagetool" "$tool"
@@ -51,7 +52,19 @@ linux() {
     mkdir -p "$app/usr/bin"
     papers "$app"
     cp "$work/zakuro" "$app/usr/bin/zakuro"
-    ln -s usr/bin/zakuro "$app/AppRun"
+    mkdir -p "$app/usr/lib"
+    local lib
+    for lib in libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+        cp -L "/usr/lib/x86_64-linux-gnu/$lib" "$app/usr/lib/$lib" || { echo "$lib is missing: apt-get install libxkbcommon-x11-0" >&2; exit 1; }
+    done
+    # the ones in usr/lib are looked for after the system's own
+    cat > "$app/AppRun" <<'APPRUN'
+#!/bin/sh
+here="$(dirname "$(readlink -f "$0")")"
+export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$here/usr/lib"
+exec "$here/usr/bin/zakuro" "$@"
+APPRUN
+    chmod +x "$app/AppRun"
     cp "$repo/packaging/sticker-star-pc.desktop" "$app/"
     cp "$zakuro/packaging/zakuro.png" "$app/sticker-star-pc.png"
     APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$work/appimagetool" --no-appstream --runtime-file "$work/runtime" "$app" "$dist/$name.AppImage"
