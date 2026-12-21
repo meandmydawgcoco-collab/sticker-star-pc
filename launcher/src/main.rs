@@ -28,7 +28,21 @@ fn run() -> Result<(), String> {
     if !zakuro.exists() {
         return Err(format!("{} is missing. Keep this exe in the folder it came in.", zakuro.display()));
     }
-    let appdata = PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA isn't set")?);
+    // portable mode: a folder named portable next to the exes keeps everything, Zakuro's things too (it looks for the same folder)
+    let portable = here.join("portable");
+    // the way many other recomps ask for it: a portable.txt next to the exe makes the folder (Zakuro then finds it too)
+    if here.join("portable.txt").is_file() && !portable.exists() {
+        let _ = std::fs::create_dir(&portable);
+    }
+    let portable = portable.is_dir().then_some(portable);
+    let appdata = match &portable {
+        Some(portable) => {
+            println!("Portable mode: everything is kept in {}", portable.display());
+            move_to_portable(portable);
+            portable.clone()
+        }
+        None => PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA isn't set")?),
+    };
     let ours = appdata.join("sticker-star-pc");
     let _ = std::fs::create_dir_all(&ours);
 
@@ -227,6 +241,28 @@ fn install_gcc(_: ()) -> Result<Option<PathBuf>, String> {
         return Err("installing gcc failed. Open MSYS2 UCRT64, run: pacman -S mingw-w64-ucrt-x86_64-gcc, then run this again.".into());
     }
     find_gcc().map_err(|()| "gcc still isn't there after installing.".to_string())
+}
+
+/// portable mode the first time: says where earlier data in the user's AppData folders is, to move it in by hand if wanted
+fn move_to_portable(portable: &Path) {
+    let var = |name: &str| std::env::var_os(name).filter(|dir| !dir.is_empty()).map(PathBuf::from);
+    let (Some(roaming), Some(local)) = (var("APPDATA"), var("LOCALAPPDATA")) else { return };
+    // Zakuro's saves, settings and logs, the recompiled games, this launcher's own notes, then Zakuro's shader cache and
+    // downloaded tools, and 3dsrecomp's build folders. they lie the same way in the portable folder
+    let folders: Vec<PathBuf> = [roaming.join("zakuro"), roaming.join("3dsrecomp"), roaming.join("sticker-star-pc"), local.join("zakuro"), local.join("3dsrecomp")]
+        .into_iter()
+        .filter(|folder| folder.is_dir())
+        .collect();
+    // only once, into a portable folder that has nothing of its own yet
+    let fresh = ["zakuro", "3dsrecomp", "sticker-star-pc"].iter().all(|name| !portable.join(name).exists());
+    if folders.is_empty() || !fresh {
+        return;
+    }
+    println!();
+    println!("Portable mode starts empty. Your earlier Zakuro data stays in AppData; move these folders into the portable folder yourself to bring it along:");
+    for folder in &folders {
+        println!("  {}", folder.display());
+    }
 }
 
 /// Sticker Star's own settings, added once and left alone after, so changes made in Zakuro's menu stay. They're in

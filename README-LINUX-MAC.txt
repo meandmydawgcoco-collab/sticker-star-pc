@@ -29,6 +29,8 @@ Then, on both
 Where things are (saves, backups, mods, zakuro.log)
   Linux:  ~/.local/share/zakuro   (or in $XDG_DATA_HOME)
   macOS:  ~/Library/Application Support/zakuro
+  Portable mode (Linux): make a folder named "portable" next to the zakuro program (unpack the .tar.gz for this)
+  and everything stays in it.
 
 Controls: your controller works like the 3DS's buttons.
   Left stick click or F2 ..... Remaster menu: options, cheats, progress, display, save states

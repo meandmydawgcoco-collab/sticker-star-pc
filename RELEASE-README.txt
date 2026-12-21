@@ -31,6 +31,13 @@ Controls: your controller works like the 3DS's buttons.
 
 To play the game exactly as it shipped: Remaster tab, Style, "Original game".
 
+Portable mode (keep everything in this folder, nothing in AppData on C:):
+  Make a new folder named "portable" (or an empty file named "portable.txt") next to zakuro.exe, then start
+  "Play Sticker Star.exe". Settings, saves, backups, mods, logs, caches, the recompiled game and Zakuro's
+  downloaded tools then all go in that folder, and the mod scripts below install there too.
+  Your earlier data stays in AppData: the first start lists its folders, to move into "portable" yourself.
+  (A C compiler you install, like MSYS2's gcc, is still the system's own.)
+
 TTYD-style pack (optional, bring your own download):
   powershell -ExecutionPolicy Bypass -File install-ttyd-pack.ps1 "C:\path\to\the-pack.zip"
   It can be turned off in the Remaster tab, Mods and randomizer.

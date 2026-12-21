@@ -3338,7 +3338,7 @@ index 0000000..c4079e0
 +    state().events.push_back(event);
 +}
 diff --git a/crates/zakuro/src/cli.rs b/crates/zakuro/src/cli.rs
-index c1278b1..ea7c43e 100644
+index c1278b1..ac57109 100644
 --- a/crates/zakuro/src/cli.rs
 +++ b/crates/zakuro/src/cli.rs
 @@ -38,6 +38,8 @@ pub struct Options {
@@ -3350,7 +3350,7 @@ index c1278b1..ea7c43e 100644
  }
  
  const USAGE: &str = "\
-@@ -76,6 +78,10 @@ options:
+@@ -76,12 +78,20 @@ options:
    --fast-forward <n>               fast forward at most n times the console's speed
    --state-save <file>              with --headless, save the state to file after the frames
    --state-load <file>              start the game from a state saved to file
@@ -3361,7 +3361,17 @@ index c1278b1..ea7c43e 100644
    --data <dir>                     where saves live (default: the system's
                                     place for data, ~/.local/share/zakuro,
                                     ~/Library/Application Support/zakuro or
-@@ -107,6 +113,7 @@ pub fn parse() -> Result<Options, String> {
+                                    %APPDATA%\\zakuro)
+   -h, --help                       show this message
+ 
++Portable mode: make a folder named portable next to the program, and the
++settings, saves, caches, logs and recompiled games are kept in it instead of
++the system's places (Windows and Linux).
++
+ The system font cannot be generated: put a dump at sysdata/shared_font.bin, in
+ the working directory or where saves live, for titles that render text with it.
+ ";
+@@ -107,6 +117,7 @@ pub fn parse() -> Result<Options, String> {
          fast_forward: None,
          state_save: None,
          state_load: None,
@@ -3369,7 +3379,7 @@ index c1278b1..ea7c43e 100644
      };
  
      let mut args = std::env::args().skip(1);
-@@ -155,6 +162,9 @@ pub fn parse() -> Result<Options, String> {
+@@ -155,6 +166,9 @@ pub fn parse() -> Result<Options, String> {
              "--focus-pad" => options.focus_pad = true,
              "--state-save" => options.state_save = Some(args.next().ok_or("--state-save needs a file")?),
              "--state-load" => options.state_load = Some(args.next().ok_or("--state-load needs a file")?),
@@ -12417,7 +12427,7 @@ index c35a919..aafcfd7 100644
              ctx.clone(),
              ViewportId::ROOT,
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..94cf170 100644
+index 301e984..db54938 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -1,8 +1,11 @@
@@ -12432,10 +12442,11 @@ index 301e984..94cf170 100644
  mod cli;
  mod gamepad;
  mod gui;
-@@ -15,14 +18,21 @@ mod pro_controller;
+@@ -15,14 +18,22 @@ mod pro_controller;
  mod recompile;
  mod report;
  mod settings;
++mod portable;
 +mod pad_panel;
 +mod games;
 +mod qol;
@@ -12456,7 +12467,7 @@ index 301e984..94cf170 100644
  use winit::keyboard::{KeyCode, PhysicalKey};
  use winit::window::{Fullscreen, Window, WindowId};
  
-@@ -65,10 +75,96 @@ pub fn run(linked: Option<Linked>) {
+@@ -65,9 +76,100 @@ pub fn run(linked: Option<Linked>) {
      run_with(linked, None)
  }
  
@@ -12472,8 +12483,13 @@ index 301e984..94cf170 100644
  /// runs the emulator like run does, w/ an overlay over the game
  pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
 +    attach_console();
++    // a folder named portable next to the program keeps everything in it, set up b4 anything looks for its places
++    let portable = portable::setup();
      report::init();
- 
++    if let Some(dir) = &portable {
++        log::info!("portable mode: settings, saves, caches and the recompiled game are kept in {}", dir.display());
++    }
++
 +    // zakuro --recompile <rom> [update]: recompiles the game w/ the update given or the one beside it, then exits
 +    // zakuro --title-id <rom>: prints the game's title id, then exits
 +    let args: Vec<String> = std::env::args().collect();
@@ -12549,11 +12565,10 @@ index 301e984..94cf170 100644
 +            }
 +        });
 +    }
-+
+ 
      let options = match cli::parse() {
          Ok(options) => options,
-         Err(message) => {
-@@ -86,6 +182,15 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -86,6 +188,15 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          settings.save();
      }
  
@@ -12569,7 +12584,7 @@ index 301e984..94cf170 100644
      let data_dir = options.data.clone().map(PathBuf::from).or_else(default_data_dir);
      if let Some(dir) = &data_dir {
          report::to_file(dir);
-@@ -93,6 +198,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -93,6 +204,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
      }
  
      let mut app = App {
@@ -12577,7 +12592,7 @@ index 301e984..94cf170 100644
          keyboard: Keyboard::new(settings.keys.clone()),
          gamepads: gamepad::Gamepads::new(settings.pad.clone()),
          scale: options.scale.unwrap_or(settings.scale).max(1),
-@@ -121,7 +227,18 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -121,7 +233,18 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          window: None,
          audio: None,
          mouse_down: false,
@@ -12596,7 +12611,7 @@ index 301e984..94cf170 100644
          cursor: (0.0, 0.0),
          last_title_update: Instant::now(),
          next_frame: Instant::now(),
-@@ -143,13 +260,77 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -143,13 +266,77 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          dlp_own: None,
          wireless_reboot: None,
          maximized_before_full_screen: false,
@@ -12675,7 +12690,7 @@ index 301e984..94cf170 100644
              if let Some(file) = app.options.state_save.clone() {
                  // written beside it first, so a state cut short never replaces a whole one
                  let partial = PathBuf::from(format!("{file}.new"));
-@@ -178,6 +359,9 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -178,6 +365,9 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
      };
      app.apply_volume();
  
@@ -12685,7 +12700,7 @@ index 301e984..94cf170 100644
      let event_loop = EventLoop::new().expect("create an event loop");
      event_loop.set_control_flow(ControlFlow::Poll);
      if let Err(error) = event_loop.run_app(&mut app) {
-@@ -202,16 +386,49 @@ fn show_folder(folder: &Path) {
+@@ -202,16 +392,49 @@ fn show_folder(folder: &Path) {
  }
  
  /// the system's place for a program's data
@@ -12743,7 +12758,7 @@ index 301e984..94cf170 100644
  }
  
  /// how long ago a state was saved, like a person would say it
-@@ -319,17 +536,439 @@ fn paint_test_pattern(config: Config) -> System {
+@@ -319,17 +542,439 @@ fn paint_test_pattern(config: Config) -> System {
      system
  }
  
@@ -13184,7 +13199,7 @@ index 301e984..94cf170 100644
      let elapsed = start.elapsed();
      println!("{outcome:?} after {ran} frames in {elapsed:.2?}");
      println!(
-@@ -345,6 +984,44 @@ fn run_headless(system: &mut System, frames: u64) {
+@@ -345,6 +990,44 @@ fn run_headless(system: &mut System, frames: u64) {
      }
  }
  
@@ -13229,7 +13244,7 @@ index 301e984..94cf170 100644
  /// a game being played
  struct Running {
      system: System,
-@@ -388,12 +1065,57 @@ impl Running {
+@@ -388,12 +1071,57 @@ impl Running {
      }
  }
  
@@ -13287,7 +13302,7 @@ index 301e984..94cf170 100644
      linked: Option<Linked>,
      /// what the program built on Zakuro shows over the game, and the line it keeps in the corner now
      overlay: Option<Box<dyn GameOverlay>>,
-@@ -425,6 +1147,25 @@ struct App {
+@@ -425,6 +1153,25 @@ struct App {
      top_shape: settings::TopShape,
      /// the left button is down, and where the pointer is, in window pixels
      mouse_down: bool,
@@ -13313,7 +13328,7 @@ index 301e984..94cf170 100644
      /// where the pointer was when the right button went down, it tilts the console while held
      tilting_from: Option<(f32, f32)>,
      cursor: (f32, f32),
-@@ -467,6 +1208,31 @@ struct App {
+@@ -467,6 +1214,31 @@ struct App {
      wireless_reboot: Option<[u8; 16]>,
      /// the window was maximized when it went full screen, leaving full screen brings that back
      maximized_before_full_screen: bool,
@@ -13345,7 +13360,7 @@ index 301e984..94cf170 100644
      /// the layout or the scale changed while the window was full screen, which kept its size,
      /// so leaving full screen fits the window to them
      resize_after_full_screen: bool,
-@@ -516,17 +1282,56 @@ fn skips_showing(playing: bool, behind: bool, waits: bool, skipped: u32) -> bool
+@@ -516,17 +1288,56 @@ fn skips_showing(playing: bool, behind: bool, waits: bool, skipped: u32) -> bool
  }
  
  /// what the player is told when the 3D can't be drawn on the GPU
@@ -13403,7 +13418,7 @@ index 301e984..94cf170 100644
          let mut attributes = Window::default_attributes().with_title("Zakuro").with_inner_size(size);
          if let Some((x, y)) = self.options.at {
              attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
-@@ -547,11 +1352,12 @@ impl ApplicationHandler for App {
+@@ -547,11 +1358,12 @@ impl ApplicationHandler for App {
          match backend {
              Ok((window, mut backend)) => {
                  log::info!("presenting with the {} backend", backend.name());
@@ -13417,7 +13432,7 @@ index 301e984..94cf170 100644
                  self.gui = Some(Gui::new(&window));
                  self.window = Some(window);
                  self.backend = Some(backend);
-@@ -568,7 +1374,35 @@ impl ApplicationHandler for App {
+@@ -568,7 +1380,35 @@ impl ApplicationHandler for App {
          }
      }
  
@@ -13453,7 +13468,7 @@ index 301e984..94cf170 100644
          // Tab is fast forward while a game runs, not a key for moving the UI's focus around
          let (tab, repeat) = match &event {
              WindowEvent::KeyboardInput { event, .. } => (event.physical_key == PhysicalKey::Code(KeyCode::Tab), event.repeat),
-@@ -601,6 +1435,9 @@ impl ApplicationHandler for App {
+@@ -601,6 +1441,9 @@ impl ApplicationHandler for App {
              WindowEvent::MouseInput { state, button, .. } => {
                  if button == MouseButton::Left {
                      self.mouse_down = state == ElementState::Pressed && !self.pointer_taken(consumed);
@@ -13463,7 +13478,7 @@ index 301e984..94cf170 100644
                      self.touch();
                  }
                  if button == MouseButton::Right {
-@@ -620,90 +1457,478 @@ impl ApplicationHandler for App {
+@@ -620,90 +1463,478 @@ impl ApplicationHandler for App {
      }
  
      fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
@@ -13592,7 +13607,6 @@ index 301e984..94cf170 100644
 -        }
 -        // a Download Play guest goes with the game
 -        self.dlp_guest = None;
--        // one from the command line isn't in the library (or not yet),
 +    /// is the window a phone's held upright, w/ the touch controls under the screens
 +    fn upright(&self) -> bool {
 +        let upright = self.window.as_ref().is_some_and(|window| window.inner_size().height > window.inner_size().width);
@@ -13981,7 +13995,7 @@ index 301e984..94cf170 100644
 +        }
 +        // a Download Play guest goes with the game
 +        self.dlp_guest = None;
-+        // one from the command line isn't in the library (or not yet),
+         // one from the command line isn't in the library (or not yet),
          // and a Download Play child listed apart from its game is there w/ no id
          let known = self.library.games.iter().find(|game| game.path == path && game.problem.is_none()).map(|game| game.program_id);
          let program_id = known.or_else(|| Some(zakuro_fs::Title::load(path).ok()?.program_id()));
@@ -14004,7 +14018,7 @@ index 301e984..94cf170 100644
          }
          self.apply_layout();
          started
-@@ -724,6 +1949,10 @@ impl App {
+@@ -724,6 +1955,10 @@ impl App {
              config.dlc = dlc.into_iter().map(|dlc| dlc.path).collect();
              config.dlp_child = dlp_child.map(|child| child.path);
          }
@@ -14015,7 +14029,7 @@ index 301e984..94cf170 100644
          // a recording starts the clock at a known time, for playing it back
          let record = std::env::var_os("ZAKURO_RECORD").map(PathBuf::from);
          let clock = zakuro_core::memory::config::host_clock();
-@@ -753,6 +1982,8 @@ impl App {
+@@ -753,6 +1988,8 @@ impl App {
              .or_else(|| Some(library::Smdh::parse(system.title.as_ref()?.exefs_file("icon")?)?.name).filter(|name| !name.is_empty()))
              .or_else(|| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
              .unwrap_or_default();
@@ -14024,7 +14038,7 @@ index 301e984..94cf170 100644
          let mut game = Running::new(system, path.to_owned(), name);
          game.replay = replay;
          if let Some(record) = record {
-@@ -798,6 +2029,9 @@ impl App {
+@@ -798,6 +2035,9 @@ impl App {
      }
  
      fn back_to_library(&mut self) {
@@ -14034,7 +14048,7 @@ index 301e984..94cf170 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(room) = &self.room {
-@@ -810,6 +2044,7 @@ impl App {
+@@ -810,6 +2050,7 @@ impl App {
          self.keyboard.release();
          // what the game had of its own goes w/ it
          self.active = self.settings.clone();
@@ -14042,7 +14056,7 @@ index 301e984..94cf170 100644
          self.apply_layout();
      }
  
-@@ -822,6 +2057,7 @@ impl App {
+@@ -822,6 +2063,7 @@ impl App {
          }
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -14050,7 +14064,7 @@ index 301e984..94cf170 100644
          self.apply_layout();
      }
  
-@@ -847,6 +2083,45 @@ impl App {
+@@ -847,6 +2089,45 @@ impl App {
              // fast forward while it's held
              self.fast_forward_key = pressed && self.game.is_some();
          }
@@ -14096,7 +14110,7 @@ index 301e984..94cf170 100644
          if pressed && !event.repeat {
              match code {
                  KeyCode::Escape if self.game.is_some() => {
-@@ -863,6 +2138,10 @@ impl App {
+@@ -863,6 +2144,10 @@ impl App {
                  KeyCode::F11 => self.toggle_fullscreen(),
                  KeyCode::F5 if self.game.is_some() => self.save_state(),
                  KeyCode::F8 if self.game.is_some() => self.load_state(),
@@ -14107,7 +14121,7 @@ index 301e984..94cf170 100644
                  _ => {}
              }
          }
-@@ -882,12 +2161,52 @@ impl App {
+@@ -882,12 +2167,52 @@ impl App {
  
      /// takes in the controllers' buttons, a binding waiting for one takes it, and Home opens and closes the menu over the game
      fn poll_gamepads(&mut self) {
@@ -14160,7 +14174,7 @@ index 301e984..94cf170 100644
              } else if button == gilrs::Button::Mode && self.game.is_some() {
                  self.menus.menu_open = !self.menus.menu_open;
                  self.keyboard.release();
-@@ -895,6 +2214,20 @@ impl App {
+@@ -895,6 +2220,20 @@ impl App {
          }
      }
  
@@ -14181,7 +14195,7 @@ index 301e984..94cf170 100644
      /// is the pointer busy w/ something other than the game
      fn pointer_taken(&self, consumed: bool) -> bool {
          consumed || self.game.is_none() || self.menus.menu_open || self.gui.as_ref().is_some_and(Gui::wants_pointer)
-@@ -904,7 +2237,10 @@ impl App {
+@@ -904,7 +2243,10 @@ impl App {
      fn touch(&mut self) {
          let Some(window) = &self.window else { return };
          let size = window.inner_size();
@@ -14193,7 +14207,7 @@ index 301e984..94cf170 100644
          // w/ the top screen alone there's nothing to touch
          let Some(bottom) = bottom else {
              self.keyboard.touch(None);
-@@ -915,12 +2251,16 @@ impl App {
+@@ -915,12 +2257,16 @@ impl App {
          let inside = x >= 0.0 && y >= 0.0 && x < bottom.width && y < bottom.height;
          self.keyboard.touch((self.mouse_down && inside).then(|| {
              let (u, v) = (x / bottom.width, y / bottom.height);
@@ -14211,7 +14225,7 @@ index 301e984..94cf170 100644
              (((u * 320.0) as u16).min(319), ((v * 240.0) as u16).min(239))
          }));
      }
-@@ -960,6 +2300,7 @@ impl App {
+@@ -960,6 +2306,7 @@ impl App {
      }
  
      fn apply_volume(&self) {
@@ -14219,7 +14233,7 @@ index 301e984..94cf170 100644
          if let Some(audio) = &self.audio {
              audio.set_volume(if self.settings.mute { 0.0 } else { self.settings.volume });
          }
-@@ -969,6 +2310,7 @@ impl App {
+@@ -969,6 +2316,7 @@ impl App {
      fn apply_settings(&mut self) {
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -14227,7 +14241,7 @@ index 301e984..94cf170 100644
          if let Some(game) = &mut self.game {
              if game.system.gpu.interpolates() != self.active.frame_interpolation {
                  let on = game.system.set_interpolation(self.active.frame_interpolation);
-@@ -1036,8 +2378,20 @@ impl App {
+@@ -1036,8 +2384,20 @@ impl App {
          }
      }
  
@@ -14248,7 +14262,7 @@ index 301e984..94cf170 100644
          if let Some(backend) = &mut self.backend {
              backend.set_top_width(self.active.top_shape.width());
              backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
-@@ -1049,8 +2403,9 @@ impl App {
+@@ -1049,8 +2409,9 @@ impl App {
              self.layout = self.active.layout;
              self.orientation = self.active.orientation;
              self.top_shape = self.active.top_shape;
@@ -14259,7 +14273,7 @@ index 301e984..94cf170 100644
                  backend.set_orientation(self.orientation.screen_orientation());
              }
              // a full screen or maximized window keeps its size, resizing it would take it out of that, full screen fits it on leaving
-@@ -1193,6 +2548,12 @@ impl App {
+@@ -1193,6 +2554,12 @@ impl App {
                      let folder = zakuro_core::mods::dir(data_dir, program_id);
                      let made = std::fs::create_dir_all(folder.join("romfs")).and_then(|()| std::fs::create_dir_all(folder.join("textures")));
                      match made {
@@ -14272,7 +14286,7 @@ index 301e984..94cf170 100644
                          Ok(()) => show_folder(&folder),
                          Err(error) => self.menus.message = Some(format!("The mods folder can't be made: {error}")),
                      }
-@@ -1205,6 +2566,21 @@ impl App {
+@@ -1205,6 +2572,21 @@ impl App {
                  }
              }
              Action::CancelWaiting => self.waiting.clear(),
@@ -14294,7 +14308,7 @@ index 301e984..94cf170 100644
              Action::ChooseFolder => {
                  if let Some(folder) = rfd::FileDialog::new().set_title("Where your games are").pick_folder() {
                      self.settings.games = Some(folder.clone());
-@@ -1227,6 +2603,7 @@ impl App {
+@@ -1227,6 +2609,7 @@ impl App {
                  }
                  self.dlp_own = None;
              }
@@ -14302,7 +14316,7 @@ index 301e984..94cf170 100644
              Action::ChooseCameraPicture => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the cameras")
-@@ -1238,6 +2615,7 @@ impl App {
+@@ -1238,6 +2621,7 @@ impl App {
                      self.apply_settings();
                  }
              }
@@ -14310,7 +14324,7 @@ index 301e984..94cf170 100644
              Action::ChooseBackground => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the library")
-@@ -1341,8 +2719,13 @@ impl App {
+@@ -1341,8 +2725,13 @@ impl App {
              self.next_frame = now;
          }
          self.library.poll();
@@ -14324,7 +14338,7 @@ index 301e984..94cf170 100644
          // a room that went away takes the game's local wireless w/ it
          if self.room.as_ref().is_some_and(|room| !room.open()) {
              self.leave_room();
-@@ -1352,12 +2735,39 @@ impl App {
+@@ -1352,12 +2741,39 @@ impl App {
  
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
@@ -14368,7 +14382,7 @@ index 301e984..94cf170 100644
          if fast {
              // the output waits out fast forward instead of running dry
              if let Some(audio) = &self.audio {
-@@ -1384,8 +2794,12 @@ impl App {
+@@ -1384,8 +2800,12 @@ impl App {
          }
  
          self.next_frame += FRAME_TIME;
@@ -14382,7 +14396,7 @@ index 301e984..94cf170 100644
                  // n frames in one frame's time, never more than a frame behind
                  Some(times) => (self.next_frame - FRAME_TIME + FRAME_TIME / times).max(Instant::now() - FRAME_TIME),
                  // nothing to wait for
-@@ -1424,7 +2838,12 @@ impl App {
+@@ -1424,7 +2844,12 @@ impl App {
              }
              if let Some(window) = &self.window {
                  let title = match &self.game {
@@ -14396,7 +14410,7 @@ index 301e984..94cf170 100644
                      None => "Zakuro".to_owned(),
                  };
                  window.set_title(&title);
-@@ -1443,19 +2862,162 @@ impl App {
+@@ -1443,19 +2868,162 @@ impl App {
  
      /// runs one frame of the game
      fn emulate(&mut self) {
@@ -14561,7 +14575,7 @@ index 301e984..94cf170 100644
          // the overlay reads the game the program was built on, not another one its library opened
          let ours = self.linked.as_ref().is_none_or(|linked| game.system.title.as_ref().is_some_and(|title| title.program_id() == linked.program_id()));
          if let Some(overlay) = self.overlay.as_mut().filter(|_| ours) {
-@@ -1611,6 +3173,11 @@ impl App {
+@@ -1611,6 +3179,11 @@ impl App {
      fn save_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -14573,7 +14587,7 @@ index 301e984..94cf170 100644
          let Some(game) = &mut self.game else { return };
          let started = Instant::now();
          let saved = game.system.save_state().and_then(|bytes| {
-@@ -1622,6 +3189,8 @@ impl App {
+@@ -1622,6 +3195,8 @@ impl App {
          });
          match saved {
              Ok(()) => {
@@ -14582,7 +14596,7 @@ index 301e984..94cf170 100644
                  log::info!("saved the state to {} in {:?}", path.display(), started.elapsed());
                  self.menus.toast = Some((format!("Saved to slot {slot}"), Instant::now()));
              }
-@@ -1635,17 +3204,25 @@ impl App {
+@@ -1635,17 +3210,25 @@ impl App {
      fn load_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -14610,7 +14624,7 @@ index 301e984..94cf170 100644
                  self.menus.menu_open = false;
                  // the overlay's line was about the memory b4, the next frame gives the one about the state
                  self.overlay_corner = None;
-@@ -1658,6 +3235,824 @@ impl App {
+@@ -1658,6 +3241,824 @@ impl App {
          self.next_frame = Instant::now();
      }
  
@@ -15435,7 +15449,7 @@ index 301e984..94cf170 100644
      /// the file of the running game's cheats
      fn cheats_path(&self) -> Option<PathBuf> {
          let program_id = self.game.as_ref()?.system.title.as_ref()?.program_id();
-@@ -1683,6 +4078,7 @@ impl App {
+@@ -1683,6 +4084,7 @@ impl App {
              .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
              .map(ago);
          let program_id = self.program_id();
@@ -15443,7 +15457,7 @@ index 301e984..94cf170 100644
          let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
          let show_fps = self.settings.show_fps;
          let game = self.game.as_ref().map(|game| (game.name.clone(), game.fps, game.system.recompiled.is_some()));
-@@ -1701,6 +4097,8 @@ impl App {
+@@ -1701,6 +4103,8 @@ impl App {
              game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
          });
          let corner = self.overlay_corner.clone().filter(|_| game.is_some());
@@ -15452,7 +15466,7 @@ index 301e984..94cf170 100644
          let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);
          let mut actions = Vec::new();
          let overlay = gui.frame(window, |ui| {
-@@ -1711,7 +4109,11 @@ impl App {
+@@ -1711,7 +4115,11 @@ impl App {
                          menus::corner(ui.ctx(), text);
                      }
                  }
@@ -15465,7 +15479,7 @@ index 301e984..94cf170 100644
              }
              let own = program_id.is_some_and(|id| settings.has_own(id));
              actions.extend(menus.settings(ui.ctx(), settings, own));
-@@ -1725,6 +4127,12 @@ impl App {
+@@ -1725,6 +4133,12 @@ impl App {
              if let Some(request) = &keyboard {
                  actions.extend(menus.keyboard(ui.ctx(), request));
              }
@@ -15478,7 +15492,7 @@ index 301e984..94cf170 100644
              actions.extend(menus.compiler_offer(ui.ctx()));
              menus.message(ui.ctx());
          });
-@@ -1833,6 +4241,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
+@@ -1833,6 +4247,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
  /// keeps the renderer kind referenced even when a backend feature is off
  const _: RendererKind = RendererKind::Software;
  
@@ -15490,7 +15504,7 @@ index 301e984..94cf170 100644
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -1848,3 +4261,22 @@ mod tests {
+@@ -1848,3 +4267,22 @@ mod tests {
          assert!(!skips_showing(false, true, true, 0), "paused");
      }
  }
@@ -17206,6 +17220,67 @@ index 0000000..59df7e9
 +            assert!(known.code.lines().all(zakuro_core::cheats::is_code), "{}", known.name);
 +        }
 +    }
++}
+diff --git a/crates/zakuro/src/portable.rs b/crates/zakuro/src/portable.rs
+new file mode 100644
+index 0000000..0c6b2a1
+--- /dev/null
++++ b/crates/zakuro/src/portable.rs
+@@ -0,0 +1,55 @@
++//! portable mode: a folder named `portable` next to the program gets everything Zakuro writes, settings, saves,
++//! save states, mods, logs, the shader cache, the recompiled game, downloaded tools and temp files, instead of
++//! the user's own folders (%APPDATA%, %LOCALAPPDATA% and %TEMP% on Windows, ~/.config, ~/.local/share,
++//! ~/.cache and /tmp on Linux; macOS' places aren't moved)
++//!
++//! Zakuro and 3dsrecomp find those places thru the environment, so pointing it at the folder, once and first
++//! thing, sends them all there, the compilers the recompile runs too. Without the folder nothing changes.
++//! In it things lie like they do in the user's folders: portable/zakuro, portable/3dsrecomp, portable/temp.
++
++use std::path::PathBuf;
++
++/// the name of the folder next to the program that turns portable mode on
++pub const FOLDER: &str = "portable";
++
++/// the folder RecompLauncher gives a game for everything it writes ({data}), when it started Zakuro. it wins over
++/// portable mode, as RecompLauncher's guide asks
++pub fn launcher_data() -> Option<PathBuf> {
++    let dir = PathBuf::from(std::env::var_os("RECOMPLAUNCHER_DATA").filter(|dir| !dir.is_empty())?);
++    std::fs::create_dir_all(&dir).ok()?;
++    Some(dir)
++}
++
++/// the portable folder next to the program, when there's one. a file named portable.txt there makes the folder
++pub fn folder() -> Option<PathBuf> {
++    if let Some(dir) = launcher_data() {
++        return Some(dir);
++    }
++    let exe = std::env::current_exe().ok()?;
++    let dir = exe.parent()?.join(FOLDER);
++    if !dir.is_dir() && exe.parent()?.join("portable.txt").is_file() {
++        let _ = std::fs::create_dir_all(&dir);
++    }
++    dir.is_dir().then_some(dir)
++}
++
++/// points the system's places for data, settings, caches and temp files at the portable folder when there's one,
++/// and says which it is. called before any thread starts, the environment is only safe to change then
++pub fn setup() -> Option<PathBuf> {
++    let dir = folder()?;
++    // RecompLauncher's backups leave {data}/cache out, so temp files go there under it
++    let temp = if launcher_data().is_some() { dir.join("cache").join("temp") } else { dir.join("temp") };
++    let _ = std::fs::create_dir_all(&temp);
++    let (places, temps): (&[&str], &[&str]) = if cfg!(windows) {
++        (&["APPDATA", "LOCALAPPDATA"], &["TEMP", "TMP"])
++    } else {
++        (&["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"], &["TMPDIR"])
++    };
++    for name in places {
++        std::env::set_var(name, &dir);
++    }
++    for name in temps {
++        std::env::set_var(name, &temp);
++    }
++    Some(dir)
 +}
 diff --git a/crates/zakuro/src/present.rs b/crates/zakuro/src/present.rs
 index 9f021d9..b96fae9 100644

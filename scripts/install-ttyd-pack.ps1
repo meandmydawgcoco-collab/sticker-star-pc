@@ -6,7 +6,12 @@
 param([Parameter(Mandatory = $true)][string]$Zip)
 $ErrorActionPreference = 'Stop'
 $id = '00040000000A5F00'
-$mods = Join-Path $env:APPDATA "zakuro\mods\$id"
+# portable mode (a portable folder or portable.txt next to zakuro.exe) keeps the mods there too
+$data = $env:APPDATA
+if ((Test-Path (Join-Path $PSScriptRoot 'portable') -PathType Container) -or (Test-Path (Join-Path $PSScriptRoot 'portable.txt'))) {
+    $data = Join-Path $PSScriptRoot 'portable'
+}
+$mods = Join-Path $data "zakuro\mods\$id"
 $temp = Join-Path $env:TEMP "sticker-star-pack-$PID"
 New-Item -ItemType Directory -Force $temp | Out-Null
 try {
