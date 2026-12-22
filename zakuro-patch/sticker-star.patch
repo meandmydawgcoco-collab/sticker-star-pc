@@ -844,6 +844,54 @@ index 67b4eb1..d31b125 100644
      /// how many bytes the layered image has
      pub fn len(&self) -> u64 {
          self.size
+diff --git a/crates/zakuro-gpu/shaders/depth.comp b/crates/zakuro-gpu/shaders/depth.comp
+index 089c89f..533af43 100644
+--- a/crates/zakuro-gpu/shaders/depth.comp
++++ b/crates/zakuro-gpu/shaders/depth.comp
+@@ -22,6 +22,8 @@ layout(push_constant) uniform Copy {
+     int stencil;
+     // are the words floats
+     int floats;
++    // the texture's rows b4 the first one written, for one that starts b4 the surface
++    int lead;
+ } copy;
+ 
+ // the 24 bits nearest a float depth, a half going up, exactly like d24_from_float works them out on the CPU
+@@ -61,5 +63,5 @@ void main() {
+         color = uvec4(bytes, 255u);
+     }
+     // the texture's rows run top first
+-    imageStore(target, ivec2(at.x, at.y), vec4(color) / 255.0);
++    imageStore(target, ivec2(at.x, copy.lead + at.y), vec4(color) / 255.0);
+ }
+diff --git a/crates/zakuro-gpu/shaders/depth.comp.spv b/crates/zakuro-gpu/shaders/depth.comp.spv
+index 23893e4b79b8927610166c4f0b536d39d2bfa19f..9b507c30cff6da0e64500f62ca4eb214549ab405 100644
+GIT binary patch
+delta 986
+zcmYk5O>0v@6o$_vO<H?%tpO#3v`7f9+R#N23RQ|LBO>V1g)0|b3I2mb>j${8WhnG7
+zbbWV)DzrjB1hx4If{IEJMNO`y>hqSlB?B+#%zHlGnRDkZ)gFz<`CMbz%vofym6zjQ
+zxn%{rW@bgu0ON^skt@H$jX)J#wY(i96S=Z;r~Gt&B5CDU-K|L*vN@ugK*bgId%+*V
+zDn5dJ3uLFrn#ZcMIH3tLKKAuOr9S4&9&|c$Q#O3u?F@TyC-Aomjp{yiT8EtMEVc{!
+zma}fMQkZeB>vxMYZa+CHK6T9;)mmBZdwk`}ZgBZA><6$2PWyCZvaJebe1drqGCqfl
+z3bu#pSFF|_ZmHN8AWn7iQ*72p{A2oPN(Vqn=RpZZ+&7>@YD&c0C!*gWlzah5G{tI3
+zRIwjGoJ8f{3nTxDucqta@W1i1K5Ixys0YOB6KI4F$ray6-_$?}gSU`SCUA%^fyHpE
+zzxcY@py)sL;&u2;RM!-riFSghgI7<*)7gR1X@tLch&tIQzE1iP)PTm^2fDc$q<(pH
+z;bMfROjSN3@&s%KnI(M1pAT?eoNq?8bBb(}IS;c6RzRHGiME_8`Fh-FUm<t{atmAs
+zdij?bx&DGzK)i0G{dV9Mus7i@VRt|aD0ZK^J?v{xLRjxZ`!|8pyT41$OZKXRuO5F6
+OJ$-#|*(2sP3;qL}kd9jb
+
+delta 879
+zcmYk4K}%Fo6vxk<apt}8`3iZ4iMkMRl`TYwAVFG42rcp(BrRGg^$Er@6I_{>qOZ{U
+ztqN2yFsPi5AefX4QKUIcIU4=`!+S6f{_mXgzvuqXx%b>>L+gWau`n8#Ig2c|_(j}I
+zue#9nel~+K8vu8#X!UfW(CdQGW+A5hTro-S7hk(-zjfIzR2g)EYy3m(Cm=h{$~0Db
+z;)LrU=PS<a6>$#jmsSM-WNGQvxCL$f9%6BwxM3x~S{feMBVS*OKKrmW@W%>POE*iC
+z&ei;JdD88rW5KGc{!=1fp1Y5)T-i-4*=6hjSO%9s6U{@czB78$+7}>B`{e({N>{P?
+ztxV@DzI6J5bdJpYVK{On&n31Ma&_LipRXj<?|2-teRFkeuJi+6N@GAu4Xi$Oq_v+w
+zoH~%dkWJwizBJ!u9i8CkI&Y|}3H=7*naX1O`ks=kg;O8_C3GH9h4KPTd=*&Ej&X*s
+z#yg9)h{db<yy!W8%g=WwGZ%PL5z|>km(<`1s*^HzqQUC22f;U>?sQb`Z}_*}4@UyB
+zl&PI-;5pdI&a#dl_}fu3tgH>9d)dQ$iLX`P&UhRpu9B`q@0|<%Y&?4R5jVNZ(gzT-
+eRr6B(G2`?uACR+6Jd^P{hTf#6A$!40Z-W2gMvvV9
+
 diff --git a/crates/zakuro-gpu/shaders/overlay.frag b/crates/zakuro-gpu/shaders/overlay.frag
 index a582871..03d2b19 100644
 --- a/crates/zakuro-gpu/shaders/overlay.frag
@@ -1297,10 +1345,10 @@ index 57b6c42..387a87f 100644
      }
  
 diff --git a/crates/zakuro-gpu/src/backend/mod.rs b/crates/zakuro-gpu/src/backend/mod.rs
-index b60cb43..55741a7 100644
+index b60cb43..1f79d9a 100644
 --- a/crates/zakuro-gpu/src/backend/mod.rs
 +++ b/crates/zakuro-gpu/src/backend/mod.rs
-@@ -98,6 +98,90 @@ pub enum ScreenLayout {
+@@ -98,6 +98,101 @@ pub enum ScreenLayout {
      BottomOnly,
      /// the top screen big, the bottom one small at its lower right
      LargeTop,
@@ -1351,6 +1399,17 @@ index b60cb43..55741a7 100644
 +    BACKDROP.load(std::sync::atomic::Ordering::Relaxed)
 +}
 +
++static VSYNC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
++
++/// whole pictures only, shown as the display gets to them, or off, each shown at once even halfway down the display
++pub fn set_vsync(on: bool) {
++    VSYNC.store(on, std::sync::atomic::Ordering::Relaxed);
++}
++
++pub fn vsync() -> bool {
++    VSYNC.load(std::sync::atomic::Ordering::Relaxed)
++}
++
 +/// how bright the screens are shown, as bits of f32s: a multiplier (1 as the console shows them), then a gamma
 +/// (1 none, more lifts the dark and middle tones while white stays white)
 +static PICTURE: [std::sync::atomic::AtomicU32; 2] = [std::sync::atomic::AtomicU32::new(0x3F80_0000), std::sync::atomic::AtomicU32::new(0x3F80_0000)];
@@ -1391,7 +1450,7 @@ index b60cb43..55741a7 100644
  }
  
  /// the orientation of both screens, north is up
-@@ -160,8 +244,9 @@ impl ScreenLayout {
+@@ -160,8 +255,9 @@ impl ScreenLayout {
          match self {
              ScreenLayout::Stacked => (top_width.max(320.0), 480.0),
              ScreenLayout::SideBySide => (top_width + 320.0, 240.0),
@@ -1402,7 +1461,7 @@ index b60cb43..55741a7 100644
              ScreenLayout::LargeTop => (top_width + LARGE_TOP_BOTTOM.0 as f32, 240.0),
          }
      }
-@@ -171,13 +256,29 @@ impl ScreenLayout {
+@@ -171,13 +267,29 @@ impl ScreenLayout {
  /// a wider one shows a game that a widescreen code makes draw a wider scene into the same 400x240
  pub const TOP_WIDTH: f32 = 400.0;
  
@@ -1432,7 +1491,7 @@ index b60cb43..55741a7 100644
      let (layout_width, layout_height) = arrangement.size_f(top_w);
      let (total_width, total_height) = if matches!(orientation, ScreenOrientation::East | ScreenOrientation::West) {
          (layout_height, layout_width)
-@@ -204,6 +305,12 @@ pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout,
+@@ -204,6 +316,12 @@ pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout,
              width: 320.0 * scale,
              height: 240.0 * scale,
          }),
@@ -1445,7 +1504,7 @@ index b60cb43..55741a7 100644
          ScreenLayout::SideBySide => Some(Viewport {
              x: top_w * scale,
              y: 0.0,
-@@ -223,6 +330,21 @@ pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout,
+@@ -223,6 +341,21 @@ pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout,
              })
          }
          ScreenLayout::TopOnly => None,
@@ -1467,7 +1526,7 @@ index b60cb43..55741a7 100644
          ScreenLayout::BottomOnly => Some(Viewport {
              x: 0.0,
              y: 0.0,
-@@ -382,6 +504,16 @@ mod tests {
+@@ -382,6 +515,16 @@ mod tests {
          (viewport.x, viewport.y, viewport.width, viewport.height)
      }
  
@@ -1484,7 +1543,7 @@ index b60cb43..55741a7 100644
      #[test]
      fn layout_keeps_the_aspect_ratio_and_centers() {
          // a window exactly 400x480 needs no scaling or offset
-@@ -572,3 +704,58 @@ mod tests {
+@@ -572,3 +715,58 @@ mod tests {
          assert_eq!((bottom.unwrap().width, bottom.unwrap().height), (320.0, 240.0));
      }
  }
@@ -1544,7 +1603,7 @@ index b60cb43..55741a7 100644
 +    PIXEL_TEXTURES.load(std::sync::atomic::Ordering::Relaxed)
 +}
 diff --git a/crates/zakuro-gpu/src/backend/vulkan.rs b/crates/zakuro-gpu/src/backend/vulkan.rs
-index 2fac461..ffee031 100644
+index 2fac461..a7e65bc 100644
 --- a/crates/zakuro-gpu/src/backend/vulkan.rs
 +++ b/crates/zakuro-gpu/src/backend/vulkan.rs
 @@ -24,9 +24,9 @@ const FRAG_CONSTANTS_OFFSET: u32 = 16;
@@ -1560,10 +1619,12 @@ index 2fac461..ffee031 100644
  
  /// how many frames may be recorded b4 waiting on the oldest
  const FRAMES_IN_FLIGHT: usize = 2;
-@@ -130,9 +130,41 @@ pub struct VulkanPresenter {
+@@ -130,9 +130,43 @@ pub struct VulkanPresenter {
      stereo: Stereo,
      /// set when the swapchain no longer matches the window
      stale: bool,
++    /// was V-Sync on when the swapchain got built, see set_vsync
++    vsync: bool,
 +    /// the window's surface is gone (Android takes it when the app's left), nothing's shown till resume gives one back
 +    lost: bool,
  }
@@ -1602,7 +1663,7 @@ index 2fac461..ffee031 100644
      pub fn new(
          window: &(impl HasDisplayHandle + HasWindowHandle),
          size: (u32, u32),
-@@ -219,6 +251,11 @@ impl VulkanPresenter {
+@@ -219,6 +253,11 @@ impl VulkanPresenter {
  
          let swapchain_device = ash::khr::swapchain::Device::new(&instance, &device);
          let surface_format = choose_format(&surface_instance, physical_device, surface)?;
@@ -1614,7 +1675,7 @@ index 2fac461..ffee031 100644
          let render_pass = create_render_pass(&device, surface_format.format)?;
  
          let descriptor_layout = create_descriptor_layout(&device, 1)?;
-@@ -228,7 +265,7 @@ impl VulkanPresenter {
+@@ -228,7 +267,7 @@ impl VulkanPresenter {
          let (stereo_pipeline_layout, stereo_pipeline) =
              create_pipeline(&device, render_pass, stereo_layout, STEREO_FRAGMENT_SPIRV, STEREO_CONSTANTS)?;
          let srgb = matches!(surface_format.format, vk::Format::B8G8R8A8_SRGB | vk::Format::R8G8B8A8_SRGB);
@@ -1623,15 +1684,37 @@ index 2fac461..ffee031 100644
  
          let sampler = unsafe {
              device.create_sampler(
-@@ -408,6 +445,7 @@ impl VulkanPresenter {
+@@ -408,6 +447,8 @@ impl VulkanPresenter {
              integer: false,
              stereo: Stereo::default(),
              stale: false,
++            vsync: true,
 +            lost: false,
          };
  
          presenter.build_swapchain()?;
-@@ -477,6 +515,17 @@ impl VulkanPresenter {
+@@ -457,15 +498,19 @@ impl VulkanPresenter {
+         // and a present that waits for the display (like FIFO on Mesa under Wayland) holds the next frame back w/
+         // it
+         // FIFO is always there otherwise, ZAKURO_PRESENT_MODE=fifo, mailbox or immediate picks one
++        let vsync = super::vsync();
++        let switched = std::mem::replace(&mut self.vsync, vsync) != vsync;
+         let wanted = match std::env::var("ZAKURO_PRESENT_MODE").as_deref() {
+             Ok("fifo") => vec![vk::PresentModeKHR::FIFO],
+             Ok("immediate") => vec![vk::PresentModeKHR::IMMEDIATE],
+             Ok("mailbox") => vec![vk::PresentModeKHR::MAILBOX],
++            // V-Sync off shows a picture the moment it's done, where the display can
++            _ if !self.vsync => vec![vk::PresentModeKHR::IMMEDIATE, vk::PresentModeKHR::MAILBOX, vk::PresentModeKHR::FIFO],
+             _ => vec![vk::PresentModeKHR::MAILBOX, vk::PresentModeKHR::FIFO],
+         };
+         let present_mode = wanted.into_iter().find(|mode| present_modes.contains(mode)).unwrap_or(vk::PresentModeKHR::FIFO);
+         self.waits = present_mode == vk::PresentModeKHR::FIFO;
+-        if self.swapchain == vk::SwapchainKHR::null() {
++        if switched || self.swapchain == vk::SwapchainKHR::null() {
+             let name = |mode: vk::PresentModeKHR| match mode {
+                 vk::PresentModeKHR::FIFO => "fifo".to_owned(),
+                 vk::PresentModeKHR::MAILBOX => "mailbox".to_owned(),
+@@ -477,6 +522,17 @@ impl VulkanPresenter {
              log::info!("presenting in {} mode, of {}", name(present_mode), all.join(", "));
          }
  
@@ -1649,7 +1732,7 @@ index 2fac461..ffee031 100644
          let old = self.swapchain;
          let info = vk::SwapchainCreateInfoKHR::default()
              .surface(self.surface)
-@@ -487,8 +536,8 @@ impl VulkanPresenter {
+@@ -487,8 +543,8 @@ impl VulkanPresenter {
              .image_array_layers(1)
              .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
              .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
@@ -1660,7 +1743,7 @@ index 2fac461..ffee031 100644
              .present_mode(present_mode)
              .clipped(true)
              .old_swapchain(old);
-@@ -754,17 +803,37 @@ impl VulkanPresenter {
+@@ -754,17 +810,37 @@ impl VulkanPresenter {
                  vk::SubpassContents::INLINE,
              );
              // each screen's set and place in its image
@@ -1706,7 +1789,7 @@ index 2fac461..ffee031 100644
                  let index = match shown {
                      Shown::Top | Shown::Both => 0,
                      Shown::Bottom => 1,
-@@ -772,7 +841,8 @@ impl VulkanPresenter {
+@@ -772,7 +848,8 @@ impl VulkanPresenter {
                  };
                  let Some((descriptor, area)) = crop(index) else { continue };
                  let mut constants: Vec<u8> = area.iter().flat_map(|c| c.to_le_bytes()).collect();
@@ -1716,7 +1799,7 @@ index 2fac461..ffee031 100644
                  let (pipeline, layout, set) = if shown == Shown::Both {
                      // then how the eyes show, and the right eye's place
                      let Some((_, right)) = crop(2) else { continue };
-@@ -785,6 +855,7 @@ impl VulkanPresenter {
+@@ -785,6 +862,7 @@ impl VulkanPresenter {
                  } else {
                      (self.pipeline, self.pipeline_layout, descriptor)
                  };
@@ -1724,18 +1807,22 @@ index 2fac461..ffee031 100644
                  set_viewport(device, command_buffer, viewport, self.extent);
                  device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, pipeline);
                  device.cmd_bind_descriptor_sets(command_buffer, vk::PipelineBindPoint::GRAPHICS, layout, 0, &[set], &[]);
-@@ -813,6 +884,10 @@ impl Presenter for VulkanPresenter {
+@@ -813,8 +891,12 @@ impl Presenter for VulkanPresenter {
          right: ScreenImage<'_>,
          overlay: &Overlay,
      ) -> Result<(), PresentError> {
+-        if self.stale {
+-            // the swapchain no longer matches the window
 +        if self.lost {
 +            self.defer(overlay);
 +            return Ok(());
 +        }
-         if self.stale {
-             // the swapchain no longer matches the window
++        if self.stale || self.vsync != super::vsync() {
++            // the swapchain no longer matches the window, or V-Sync was switched
              // rebuilding it is what lets a minimized window come back, while minimized the surface has no size,
-@@ -925,6 +1000,8 @@ impl Presenter for VulkanPresenter {
+             // nothing gets built, and stale stays set till the window's restored to a size again,
+             // so the guard below for an empty extent must not come first
+@@ -925,6 +1007,8 @@ impl Presenter for VulkanPresenter {
  
          match result {
              Ok(false) if !suboptimal => Ok(()),
@@ -1744,7 +1831,7 @@ index 2fac461..ffee031 100644
              Ok(_) => {
                  self.stale = true;
                  Ok(())
-@@ -1003,7 +1080,9 @@ impl Drop for VulkanPresenter {
+@@ -1003,7 +1087,9 @@ impl Drop for VulkanPresenter {
              if self.shared.is_none() {
                  self.device.destroy_device(None);
              }
@@ -1755,7 +1842,7 @@ index 2fac461..ffee031 100644
              if self.shared.is_none() {
                  self.instance.destroy_instance(None);
              }
-@@ -1058,6 +1137,11 @@ fn pick_device(
+@@ -1058,6 +1144,11 @@ fn pick_device(
          .ok_or_else(|| fail("no Vulkan device can present to this window"))
  }
  
@@ -1767,7 +1854,7 @@ index 2fac461..ffee031 100644
  fn choose_format(
      surface_instance: &ash::khr::surface::Instance,
      physical_device: vk::PhysicalDevice,
-@@ -1068,6 +1152,12 @@ fn choose_format(
+@@ -1068,6 +1159,12 @@ fn choose_format(
      }
      .map_err(vk_fail("querying surface formats"))?;
  
@@ -1780,7 +1867,7 @@ index 2fac461..ffee031 100644
      // the emulator makes straight sRGB ish bytes, so an UNORM target keeps them looking like the console does
      formats
          .iter()
-@@ -1076,6 +1166,8 @@ fn choose_format(
+@@ -1076,6 +1173,8 @@ fn choose_format(
              f.format == vk::Format::B8G8R8A8_UNORM
                  && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR
          })
@@ -1859,7 +1946,7 @@ index 057d0e7..5556c3e 100644
          extensions.push(ash::khr::portability_enumeration::NAME.as_ptr());
          flags |= vk::InstanceCreateFlags::ENUMERATE_PORTABILITY_KHR;
 diff --git a/crates/zakuro-gpu/src/lib.rs b/crates/zakuro-gpu/src/lib.rs
-index 2b4a1e9..5e0c88a 100644
+index 2b4a1e9..c79b0b8 100644
 --- a/crates/zakuro-gpu/src/lib.rs
 +++ b/crates/zakuro-gpu/src/lib.rs
 @@ -20,11 +20,13 @@ pub mod shader;
@@ -1873,11 +1960,35 @@ index 2b4a1e9..5e0c88a 100644
  use registers::*;
 -pub use backend::{layout, place, GpuScreen, Overlay, OverlayMesh, OverlayTexture, OverlayVertex, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
 +pub use backend::{area, backdrop, bottom_piece, layout, picture, place, set_area, set_backdrop, set_bottom_piece, set_picture, BottomPiece, GpuScreen, Overlay, OverlayMesh, OverlayTexture, OverlayVertex, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
-+pub use backend::{hdr_active, pixel_textures, set_hdr, set_pixel_textures};
++pub use backend::{hdr_active, pixel_textures, set_hdr, set_pixel_textures, set_vsync, vsync};
  pub use renderer::{DrawCall, Renderer, RendererKind, SoftwareRenderer};
  #[cfg(feature = "vulkan")]
  pub use device::SharedDevice;
-@@ -667,10 +669,11 @@ impl Gpu {
+@@ -327,6 +329,7 @@ impl Gpu {
+         if end <= start {
+             return;
+         }
++        self.settle(memory);
+         let length = (end - start) as usize;
+         let address = memory.translate(start);
+         #[cfg(feature = "vulkan")]
+@@ -556,6 +559,7 @@ impl Gpu {
+         input_gap: u32,
+         output_gap: u32,
+     ) {
++        self.settle(memory);
+         let input_width = (input_gap & 0xFFFF) * 16;
+         let input_skip = (input_gap >> 16) * 16;
+         // every line and the gaps between them
+@@ -625,6 +629,7 @@ impl Gpu {
+         size: u32,
+     ) {
+         let start = std::time::Instant::now();
++        self.settle(memory);
+         self.resources.textures.begin_list();
+         if self.resources.hands_out() && memory.writes().is_some() {
+             self.scout(memory, paddr, size);
+@@ -667,10 +672,11 @@ impl Gpu {
          device: Option<std::sync::Arc<SharedDevice>>,
          title: Option<u64>,
      ) -> Result<String, String> {
@@ -1890,7 +2001,26 @@ index 2b4a1e9..5e0c88a 100644
          };
          let scale = hardware.set_scale(scale);
          let shaded = if hardware.shades() { "" } else { ", vertices shaded on the CPU," };
-@@ -1087,6 +1090,36 @@ impl Gpu {
+@@ -818,6 +824,18 @@ impl Gpu {
+         None
+     }
+ 
++    /// brings down a picture kept on the host GPU in case what's next was halving it in place (see Hardware::display_transfer)
++    fn settle<M: GpuMemory>(&mut self, memory: &mut M) {
++        #[cfg(feature = "vulkan")]
++        if let Some(hardware) = self.resources.hardware.as_mut() {
++            if let Err(error) = hardware.settle(memory) {
++                log::error!("the GPU could not write back a buffer, {error}");
++            }
++        }
++        #[cfg(not(feature = "vulkan"))]
++        let _ = memory;
++    }
++
+     /// makes guest memory right over a range something other than a draw is about to read or write,
+     /// the host GPU keeps what it draws till then
+     pub fn sync_memory<M: GpuMemory>(&mut self, memory: &mut M, addr: u32, len: u32) {
+@@ -1087,6 +1105,36 @@ impl Gpu {
      /// kept out of write_internal, where every write paid for the stack a draw needs
      #[inline(never)]
      fn draw<M: GpuMemory>(&mut self, memory: &mut M, renderer: &mut dyn Renderer, indexed: bool) {
@@ -2015,7 +2145,7 @@ index d454dc0..fc9ddef 100644
      /// and a link back up doesn't get gone round
      #[test]
 diff --git a/crates/zakuro-gpu/src/raster/hardware.rs b/crates/zakuro-gpu/src/raster/hardware.rs
-index 617c3c5..c1aabca 100644
+index 617c3c5..94905f6 100644
 --- a/crates/zakuro-gpu/src/raster/hardware.rs
 +++ b/crates/zakuro-gpu/src/raster/hardware.rs
 @@ -37,6 +37,10 @@ use hasher::{QuickMap, QuickSet};
@@ -2237,7 +2367,18 @@ index 617c3c5..c1aabca 100644
      queue: vk::Queue,
      memory_types: vk::PhysicalDeviceMemoryProperties,
      uniform_alignment: u64,
-@@ -1653,7 +1843,7 @@ impl Hardware {
+@@ -1610,6 +1800,10 @@ pub struct Hardware {
+     twin_draws: Vec<Recorded>,
+     /// textures copied from twins, as copies has those from surfaces
+     twin_copies: QuickMap<DrawnTexture, Copied>,
++    /// where pictures got halved in place right after they were made, for Sticker Star's blur, and one just made
++    /// at such a place that hasn't come down to memory yet, its address and width
++    halved: Vec<u32>,
++    pending: Option<(u32, u32)>,
+     /// the batch the draw a draw in between follows staged its vertices and indices in, and where, the one in between reads them too
+     twinned_inputs: Option<(u64, Staged, Staged, bool)>,
+     batch: u64,
+@@ -1653,7 +1847,7 @@ impl Hardware {
          // safe bc the physical device came from this instance
          let properties = unsafe { instance.get_physical_device_properties(physical) };
          let name = properties.device_name_as_c_str().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -2246,7 +2387,7 @@ index 617c3c5..c1aabca 100644
  
          // safe bc everything below is made from the device just created, w/ create infos that live as long as each call
          unsafe {
-@@ -1699,7 +1889,7 @@ impl Hardware {
+@@ -1699,7 +1893,7 @@ impl Hardware {
              let set_layout = device
                  .create_descriptor_set_layout(
                      &vk::DescriptorSetLayoutCreateInfo::default()
@@ -2255,7 +2396,7 @@ index 617c3c5..c1aabca 100644
                          .bindings(&bindings),
                      None,
                  )
-@@ -1708,6 +1898,7 @@ impl Hardware {
+@@ -1708,6 +1902,7 @@ impl Hardware {
              let layout = device
                  .create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&set_layouts), None)
                  .map_err(vk_error("create a pipeline layout"))?;
@@ -2263,7 +2404,7 @@ index 617c3c5..c1aabca 100644
              let module = |spirv: &[u8]| -> Result<vk::ShaderModule, String> {
                  let words = ash::util::read_spv(&mut Cursor::new(spirv)).map_err(|e| e.to_string())?;
                  device
-@@ -1725,6 +1916,7 @@ impl Hardware {
+@@ -1725,6 +1920,7 @@ impl Hardware {
                  size: 0,
                  mapped: std::ptr::null_mut(),
                  incoherent: false,
@@ -2271,7 +2412,16 @@ index 617c3c5..c1aabca 100644
              };
              let depth_format = depth_format(&instance, physical).ok_or("the GPU can't draw into a depth and stencil format")?;
              if depth_format == FLOAT_DEPTH_FORMAT {
-@@ -1965,7 +2157,8 @@ impl Hardware {
+@@ -1845,6 +2041,8 @@ impl Hardware {
+                 twins: false,
+                 twin_draws: Vec::new(),
+                 twin_copies: QuickMap::default(),
++                halved: Vec::new(),
++                pending: None,
+                 twinned_inputs: None,
+                 batch: 0,
+                 name,
+@@ -1965,7 +2163,8 @@ impl Hardware {
                  }
              };
              let incoherent = !flags.contains(vk::MemoryPropertyFlags::HOST_COHERENT);
@@ -2281,7 +2431,7 @@ index 617c3c5..c1aabca 100644
          }
      }
  
-@@ -2092,6 +2285,7 @@ impl Hardware {
+@@ -2092,6 +2291,7 @@ impl Hardware {
              self.recording = true;
              self.set = Set::default();
              self.pushed = [None; BINDINGS];
@@ -2289,7 +2439,7 @@ index 617c3c5..c1aabca 100644
              self.start_timing()?;
              // the batch b4 may still be running
              self.unfenced = true;
-@@ -2494,7 +2688,11 @@ impl Hardware {
+@@ -2494,7 +2694,11 @@ impl Hardware {
          let row = self.surfaces[index].row_bytes();
          let (from, to) = rows.map_or((addr, size), |(start, end)| (addr + start * row, (end - start) * row));
          let others: Vec<usize> = (0..self.surfaces.len())
@@ -2302,7 +2452,7 @@ index 617c3c5..c1aabca 100644
              .collect();
          if !others.is_empty() {
              self.write_back(memory, others)?;
-@@ -2511,6 +2709,12 @@ impl Hardware {
+@@ -2511,6 +2715,12 @@ impl Hardware {
          let same = unchanged
              || (!stale && memory.slice(addr, size as usize).is_some_and(|now| self.surfaces[index].shadows(whole.clone(), now)));
          if !same {
@@ -2315,7 +2465,7 @@ index 617c3c5..c1aabca 100644
              bytes.resize(size as usize, 0);
              memory.read(addr, &mut bytes);
          }
-@@ -2534,6 +2738,44 @@ impl Hardware {
+@@ -2534,6 +2744,46 @@ impl Hardware {
          Ok(index)
      }
  
@@ -2327,14 +2477,16 @@ index 617c3c5..c1aabca 100644
 +        memory: &mut M,
 +        source: usize,
 +        (addr, (width, height), kind, tiled): (u32, (u32, u32), Kind, bool),
++        in_place: bool,
 +    ) -> Result<(), String> {
 +        let found = self.surfaces.iter().position(|s| s.addr == addr && s.width == width && s.height == height && s.kind == kind && s.tiled == tiled);
 +        let Some(index) = found.filter(|_| SCRATCH_BUFFERS.load(std::sync::atomic::Ordering::Relaxed)) else { return Ok(()) };
 +        let size = self.surfaces[index].size();
-+        if index == source || self.surfaces[index].checked || self.surfaces[source].overlaps(addr, size) {
++        if index == source || self.surfaces[index].checked || (!in_place && self.surfaces[source].overlaps(addr, size)) {
 +            return Ok(());
 +        }
-+        let others: Vec<usize> = (0..self.surfaces.len()).filter(|&i| i != index && self.surfaces[i].dirty_overlaps(addr, size)).collect();
++        let others: Vec<usize> =
++            (0..self.surfaces.len()).filter(|&i| i != index && i != source && self.surfaces[i].dirty_overlaps(addr, size)).collect();
 +        let apart: Vec<usize> = others.into_iter().filter(|&i| !self.surfaces[i].supersede(addr, size)).collect();
 +        if !apart.is_empty() {
 +            self.write_back(memory, apart)?;
@@ -2360,7 +2512,7 @@ index 617c3c5..c1aabca 100644
      /// the GPU drew rows of a surface that other surfaces over the same memory hold older,
      /// the next use of one looks at memory again after what this one drew gets written back
      /// the other buffer of the same draw is left alone, titles pack color and depth next to each other
-@@ -2544,7 +2786,7 @@ impl Hardware {
+@@ -2544,7 +2794,7 @@ impl Hardware {
          let (start, end) = (start / 8 * 8, end.div_ceil(8).saturating_mul(8).min(s.height));
          let (addr, len) = (s.addr + start * row, end.saturating_sub(start) * row);
          for i in 0..self.surfaces.len() {
@@ -2369,7 +2521,7 @@ index 617c3c5..c1aabca 100644
                  self.surfaces[i].checked = false;
              }
          }
-@@ -3055,6 +3297,10 @@ impl Hardware {
+@@ -3055,6 +3305,10 @@ impl Hardware {
      fn cached(&mut self, key: PipelineKey) -> Option<vk::Pipeline> {
          let modules = [self.vertex_module(key.vertex), fragment_module(self.fragment_modules(), &key)];
          let started = std::time::Instant::now();
@@ -2380,7 +2532,7 @@ index 617c3c5..c1aabca 100644
          let flags = vk::PipelineCreateFlags::FAIL_ON_PIPELINE_COMPILE_REQUIRED;
          let pipeline = compile_pipeline(&self.device, self.pipeline_cache, self.layout, modules, &key, flags, self.dynamic, self.depth_format).ok()?;
          log::debug!(
-@@ -3822,6 +4068,11 @@ impl Hardware {
+@@ -3822,6 +4076,11 @@ impl Hardware {
                              }
                          }
                      };
@@ -2392,7 +2544,7 @@ index 617c3c5..c1aabca 100644
                      samplers[unit] = self.sampler(filtering)?;
                      enabled |= 1 << unit;
                  }
-@@ -4181,7 +4432,7 @@ impl Hardware {
+@@ -4181,7 +4440,7 @@ impl Hardware {
                  }
              }
              if !writes.is_empty() {
@@ -2401,17 +2553,56 @@ index 617c3c5..c1aabca 100644
              }
              self.draws += 1;
              match vertex_infos {
-@@ -4344,6 +4595,9 @@ impl Hardware {
+@@ -4300,6 +4559,29 @@ impl Hardware {
+         let input_kind = Kind::Color(t.input_format);
+         let output_kind = Kind::Color(t.output_format);
+         let output_size = (t.output_width, t.output_height);
++        // Sticker Star's blur makes a picture of the screen in main memory, halves it where it is, then halves that again
++        // along w/ some rows b4 it: on the CPU, every frame waited for the GPU to finish the one b4
++        // the CPU doesn't read any of it, unlike the Paperize snapshot, so a picture made where the last one was halved waits
++        // for what's done next, and comes down when it isn't that
++        let scratch = SCRATCH_BUFFERS.load(std::sync::atomic::Ordering::Relaxed);
++        let halves = scratch
++            && t.input == t.output
++            && t.output_tiled
++            && !t.input_linear
++            && !t.flip
++            && t.scale == (2, 2)
++            && t.copy == output_size
++            && t.input_format == t.output_format;
++        let in_place = halves && self.pending == Some((t.input, t.input_width));
++        if in_place {
++            self.pending = None;
++        } else {
++            self.settle(memory)?;
++        }
++        if halves && !self.halved.contains(&t.output) {
++            self.halved.push(t.output);
++        }
++        let joined = scratch && self.join_rows(memory, t)?;
+         // a tiled output of part of a tile goes to the CPU, which leaves out the pixels the layout puts past its end, like draws do
+         let whole = t.output_width.is_multiple_of(8) && t.output_height.is_multiple_of(8);
+         // flipped, an input shorter than the output fills the output's last rows, the CPU puts those where they go
+@@ -4336,7 +4618,7 @@ impl Hardware {
+         let read_start = addr as u64 + row as u64 * row_bytes;
+         let read_end = read_start + rows as u64 * row_bytes;
+         let output_end = t.output as u64 + (t.output_width * t.output_height * output_kind.bytes()) as u64;
+-        if read_start < output_end && (t.output as u64) < read_end {
++        if !in_place && read_start < output_end && (t.output as u64) < read_end {
+             return Ok(false);
+         }
+         self.begin()?;
+@@ -4344,6 +4626,9 @@ impl Hardware {
          let (source, target) = loop {
              // the rows it reads, what's drawn over the rest stays on the GPU
              let source = self.surface_rows(memory, addr, input_size, input_kind, tiled, Some((row, row + rows)))?;
 +            if t.copy == output_size {
-+                self.written_over(memory, source, (t.output, output_size, output_kind, t.output_tiled))?;
++                self.written_over(memory, source, (t.output, output_size, output_kind, t.output_tiled), in_place)?;
 +            }
              let target = self.surface(memory, t.output, output_size, output_kind, t.output_tiled)?;
              if self.surfaces[source].checked && self.surfaces[target].checked {
                  break (source, target);
-@@ -4400,6 +4654,13 @@ impl Hardware {
+@@ -4400,6 +4685,104 @@ impl Hardware {
              self.upright_image(target, true)?;
          }
          self.submit()?;
@@ -2419,13 +2610,104 @@ index 617c3c5..c1aabca 100644
 +        // draw w/ it right away, from memory, so it's written back now; left to arrive later, the first draws
 +        // showed what was there b4 (another place's snapshot, or garbage)
 +        // (addresses here are the title's own, FCRAM's linear heap starts at 0x14000000 there, VRAM at 0x1F000000)
-+        if t.output_tiled && !(VRAM_START..VRAM_END).contains(&t.output) {
-+            self.write_back(memory, vec![target])?;
++        if t.output_tiled && !(VRAM_START..VRAM_END).contains(&t.output) && !in_place && !joined {
++            if self.halved.contains(&t.output) {
++                self.pending = Some((t.output, t.output_width));
++            } else {
++                self.write_back(memory, vec![target])?;
++            }
 +        }
++        if in_place {
++            // the picture it was made from is done w/
++            let source = &mut self.surfaces[source];
++            source.dirty = None;
++            source.stale = None;
++            source.cleared = None;
++            source.checked = false;
++        }
++        Ok(true)
++    }
++
++    /// brings a picture down that waited to be halved in place, when something else comes next
++    pub(crate) fn settle<M: GpuMemory>(&mut self, memory: &mut M) -> Result<(), String> {
++        let Some((addr, width)) = self.pending.take() else { return Ok(()) };
++        let found = self.surfaces.iter().position(|s| s.addr == addr && s.width == width && s.tiled && matches!(s.kind, Kind::Color(_)) && s.dirty.is_some());
++        match found {
++            Some(index) => self.write_back(memory, vec![index]),
++            None => Ok(()),
++        }
++    }
++
++    /// a transfer reading some rows of memory and then all of a picture the GPU halved in place gets a surface of both, true when it did
++    fn join_rows<M: GpuMemory>(&mut self, memory: &mut M, t: &Transfer) -> Result<bool, String> {
++        let kind = Kind::Color(t.input_format);
++        let row_bytes = t.input_width * kind.bytes();
++        let rows = t.copy.1 * t.scale.1;
++        if t.input_linear || row_bytes == 0 {
++            return Ok(false);
++        }
++        let found = self.surfaces.iter().position(|s| {
++            s.kind == kind
++                && s.tiled
++                && s.width == t.input_width
++                && s.addr > t.input
++                && (s.addr - t.input).is_multiple_of(8 * row_bytes)
++                && (s.addr - t.input) / row_bytes + s.height == rows
++                && s.dirty == Some((0, s.height))
++                && s.stale.is_none()
++                && self.halved.contains(&s.addr)
++        });
++        let Some(picture) = found else { return Ok(false) };
++        let (addr, height) = (self.surfaces[picture].addr, self.surfaces[picture].height);
++        let lead = (addr - t.input) / row_bytes;
++        let size = (t.input_width, rows);
++        let same = |s: &Surface| s.addr == t.input && (s.width, s.height) == size && s.kind == kind && s.tiled;
++        // the last one's rows were all drawn over since
++        if let Some(last) = self.surfaces.iter_mut().find(|s| same(s)) {
++            if !last.dirty_overlaps(t.input, last.size()) {
++                last.dirty = None;
++                last.stale = None;
++            }
++        }
++        self.begin()?;
++        let index = self.surface_rows(memory, t.input, size, kind, true, Some((0, lead)))?;
++        // bringing others down for it can have sent the picture along
++        if self.surfaces[picture].dirty.is_none() {
++            return Ok(false);
++        }
++        self.end_rendering();
++        self.mark(Work::Copy, false);
++        self.barrier();
++        let n = self.scale;
++        let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
++        // the images hold rows bottom first, the picture's are the first of both
++        let region = [vk::ImageCopy::default()
++            .src_subresource(layers)
++            .dst_subresource(layers)
++            .extent(vk::Extent3D { width: t.input_width * n, height: height * n, depth: 1 })];
++        // safe bc we're recording, outside rendering, between two color images in the general layout, the region inside both
++        unsafe {
++            self.unfenced = true;
++            self.device.cmd_copy_image(
++                self.commands,
++                self.surfaces[picture].image.image,
++                vk::ImageLayout::GENERAL,
++                self.surfaces[index].image.image,
++                vk::ImageLayout::GENERAL,
++                &region,
++            );
++        }
++        self.uploads = true;
++        self.surfaces[index].untwin();
++        self.surfaces[index].drew((lead, rows));
++        self.surfaces[index].guard_writes(memory);
++        // the same rows, memory gets them from the one that has more
++        self.surfaces[picture].dirty = None;
++        self.surfaces[picture].checked = false;
          Ok(true)
      }
  
-@@ -4542,7 +4803,7 @@ impl Hardware {
+@@ -4542,7 +4925,7 @@ impl Hardware {
          // safe bc we're recording, outside rendering, on images in the general layout made for storage
          unsafe {
              self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
@@ -2434,7 +2716,156 @@ index 617c3c5..c1aabca 100644
              self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &bytes);
              self.unfenced = true;
              self.device.cmd_dispatch(self.commands, size.0.div_ceil(8), size.1.div_ceil(8), 1);
-@@ -4790,7 +5051,7 @@ impl Hardware {
+@@ -4550,13 +4933,13 @@ impl Hardware {
+         Ok(())
+     }
+ 
+-    /// the surface a texture is rows of, and the row it starts at, when they line up like the PICA lays both out
++    /// the surface a texture is rows of, and the row it starts at (below zero when it starts b4 the surface), when they line up like the PICA lays both out
+     /// a color buffer in its own format, or a depth buffer whose samples are as wide as the texture's pixels,
+     /// d24s8 read as rgba8 or d24 as rgb8
+     /// a texture can reach past a color buffer's last row,
+     /// since a texture's sides are powers of two and the buffer drawn into it needn't be,
+     /// Inazuma Eleven GO reads 800 rows drawn as 1024, one holding all of it goes first
+-    fn texture_source(&self, texture: &DrawnTexture) -> Option<(usize, u32)> {
++    fn texture_source(&self, texture: &DrawnTexture) -> Option<(usize, i32)> {
+         let depth = match texture.format {
+             ColorFormat::Rgba8 => Some(Kind::Depth(4)),
+             ColorFormat::Rgb8 => Some(Kind::Depth(3)),
+@@ -4564,22 +4947,33 @@ impl Hardware {
+         };
+         let kinds = [Some(Kind::Color(texture.format)), depth];
+         let tile_rows = 8 * texture.width * Kind::Color(texture.format).bytes();
++        // Sticker Star's blur (peeling a sticker, close ups) reads its 400 rows of depth as the last of a 512 row texture,
++        // the ones b4 them come from memory; brought down instead, both depth buffers waited for the GPU and went back up, every frame
++        let scratch = SCRATCH_BUFFERS.load(std::sync::atomic::Ordering::Relaxed);
+         (0..self.surfaces.len())
+             .filter_map(|i| {
+                 let s = &self.surfaces[i];
+                 if !(kinds.contains(&Some(s.kind)) && s.tiled && s.width == texture.width) {
+                     return None;
+                 }
+-                let row = texture.addr.checked_sub(s.addr).filter(|offset| offset % tile_rows == 0)? / tile_rows * 8;
++                if texture.addr < s.addr {
++                    let lead = Some(s.addr - texture.addr).filter(|offset| offset % tile_rows == 0)? / tile_rows * 8;
++                    let whole = scratch && s.dirty.is_some() && matches!(s.kind, Kind::Depth(_)) && lead + s.height <= texture.height;
++                    return whole.then_some((i, -(lead as i32)));
++                }
++                let row = (texture.addr - s.addr).is_multiple_of(tile_rows).then(|| (texture.addr - s.addr) / tile_rows * 8)?;
+                 let past = row + texture.height > s.height;
+-                (row < s.height && (!past || matches!(s.kind, Kind::Color(_)))).then_some((i, row))
++                (row < s.height && (!past || matches!(s.kind, Kind::Color(_)))).then_some((i, row as i32))
++            })
++            .max_by_key(|&(i, row)| {
++                let end = row.saturating_add_unsigned(texture.height).max(0) as u32;
++                (row >= 0 && end <= self.surfaces[i].height, newest(&self.surfaces[i], (row.max(0) as u32, end)))
+             })
+-            .max_by_key(|&(i, row)| (row + texture.height <= self.surfaces[i].height, newest(&self.surfaces[i], (row, row + texture.height))))
+     }
+ 
+     /// does the surface a texture is rows of hold all of its rows
+     pub(crate) fn covers(&self, texture: &DrawnTexture) -> bool {
+-        self.texture_source(texture).is_some_and(|(index, row)| row + texture.height <= self.surfaces[index].height)
++        self.texture_source(texture).is_some_and(|(index, row)| row >= 0 && row as u32 + texture.height <= self.surfaces[index].height)
+     }
+ 
+     /// is a texture rows of a surface the GPU drew and guest memory didn't get back, draw then copies it on the GPU
+@@ -4588,17 +4982,20 @@ impl Hardware {
+     /// the texture comes from memory once what was drawn is written back
+     pub(crate) fn holds(&self, texture: &DrawnTexture) -> bool {
+         let Some((index, row)) = self.texture_source(texture) else { return false };
++        let (row, end) = (row.max(0) as u32, row.saturating_add_unsigned(texture.height).max(0) as u32);
+         let surface = &self.surfaces[index];
+         let changed = surface.cleared.is_some_and(|(from, to)| {
+-            let (from, to) = (from.max(row), to.min(row + texture.height));
++            let (from, to) = (from.max(row), to.min(end));
+             let at = surface.addr + from * surface.row_bytes();
+             from < to
+                 && (!surface.checked
+-                    || (0..self.surfaces.len()).any(|i| i != index && self.surfaces[i].dirty_overlaps(at, (to - from) * surface.row_bytes())))
++                    || (0..self.surfaces.len()).any(|i| {
++                        i != index && self.surfaces[i].dirty_overlaps(at, (to - from) * surface.row_bytes()) && !apart(&self.surfaces[i], surface)
++                    }))
+         });
+         // nor where a fill wrote over what it drew
+         let row_bytes = surface.row_bytes();
+-        let stale = surface.stale.is_some_and(|(from, to)| from < (row + texture.height) * row_bytes && row * row_bytes < to);
++        let stale = surface.stale.is_some_and(|(from, to)| from < end * row_bytes && row * row_bytes < to);
+         surface.dirty.is_some() && !changed && !stale
+     }
+ 
+@@ -4609,6 +5006,7 @@ impl Hardware {
+     /// replace the scaled frame
+     pub(crate) fn holds_unchanged<M: GpuMemory>(&self, memory: &mut M, texture: &DrawnTexture) -> bool {
+         let Some((index, row)) = self.texture_source(texture) else { return false };
++        let Ok(row) = u32::try_from(row) else { return false };
+         let surface = &self.surfaces[index];
+         if !matches!(surface.kind, Kind::Color(_)) || surface.dirty.is_some() || surface.stale.is_some() {
+             return false;
+@@ -4640,7 +5038,10 @@ impl Hardware {
+             true => self.surfaces[source].twin_generation,
+             false => self.surfaces[source].generation,
+         };
+-        let rows = (self.surfaces[source].height - row).min(texture.height);
++        // the rows of the texture b4 the surface's first, then the surface's row it goes on from and how many
++        let lead = (-row).max(0) as u32;
++        let row = row.max(0) as u32;
++        let rows = (self.surfaces[source].height - row).min(texture.height - lead);
+         let memory = if rows < texture.height {
+             if bound.texels.len() != (texture.width * texture.height) as usize {
+                 return Err("a texture reaching past the buffer drawn into it came without its texels".to_owned());
+@@ -4668,7 +5069,7 @@ impl Hardware {
+         }
+         let (view, image) = (self.copies(twin)[texture].image.view, self.copies(twin)[texture].image.image);
+         if memory.is_some() {
+-            // the rows past the surface as memory has them, scaled up, the copy's rows run like memory's do
++            // the rows past the surface (or b4 and past it) as memory has them, scaled up, the copy's rows run like memory's do
+             self.texture(bound)?;
+             let key = Arc::as_ptr(&bound.texels) as *const u8 as usize;
+             let from = self.textures.get(&key).ok_or("a texture reaching past the buffer drawn into it was not uploaded")?.image.image;
+@@ -4676,7 +5077,8 @@ impl Hardware {
+             self.barrier();
+             let n = self.scale;
+             let rect = |n: u32| {
+-                let (width, top, bottom) = ((texture.width * n) as i32, (rows * n) as i32, (texture.height * n) as i32);
++                let first = if lead > 0 { 0 } else { rows };
++                let (width, top, bottom) = ((texture.width * n) as i32, (first * n) as i32, (texture.height * n) as i32);
+                 [vk::Offset3D { x: 0, y: top, z: 0 }, vk::Offset3D { x: width, y: bottom, z: 1 }]
+             };
+             let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
+@@ -4697,7 +5099,7 @@ impl Hardware {
+             };
+         }
+         if let Kind::Depth(bytes) = self.surfaces[source].kind {
+-            self.copy_depth(source, row, bytes, view, texture, twin)?;
++            self.copy_depth(source, (row, lead, rows), bytes, view, texture, twin)?;
+         } else {
+             // the texture's rows run top first, the surface's bottom first, so the copy flips them,
+             // and its pixels round to the format like memory would have them
+@@ -4739,8 +5141,9 @@ impl Hardware {
+     /// records a texture read out of a depth surface,
+     /// its depth and stencil copied into a buffer and then made into the colors their bytes read as,
+     /// or out of its twin
++    /// from a row of the surface on, that many, into the texture's rows after its lead
+     #[allow(clippy::too_many_arguments)]
+-    fn copy_depth(&mut self, source: usize, row: u32, bytes: u32, view: vk::ImageView, texture: &DrawnTexture, twin: bool) -> Result<(), String> {
++    fn copy_depth(&mut self, source: usize, (row, lead, rows): (u32, u32, u32), bytes: u32, view: vk::ImageView, texture: &DrawnTexture, twin: bool) -> Result<(), String> {
+         let n = self.scale;
+         let (width, height) = (self.surfaces[source].width * n, self.surfaces[source].height * n);
+         let pixels = (width * height) as u64;
+@@ -4773,9 +5176,9 @@ impl Hardware {
+                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                 .image_info(&target),
+         ];
+-        let (texture_width, texture_height) = (texture.width * n, texture.height * n);
++        let (texture_width, texture_height) = (texture.width * n, rows * n);
+         let floats = self.depth_format == FLOAT_DEPTH_FORMAT;
+-        let constants = [texture_width as i32, texture_height as i32, width as i32, height as i32, (row * n) as i32, (bytes == 4) as i32, floats as i32];
++        let constants = [texture_width as i32, texture_height as i32, width as i32, height as i32, (row * n) as i32, (bytes == 4) as i32, floats as i32, (lead * n) as i32];
+         let constants: Vec<u8> = constants.iter().flat_map(|c| c.to_le_bytes()).collect();
+         // safe bc we're recording, outside rendering,
+         // from a depth image in the general layout into a buffer big enough for both aspects,
+@@ -4790,7 +5193,7 @@ impl Hardware {
              self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, samples, &regions);
              self.barrier();
              self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
@@ -2443,7 +2874,7 @@ index 617c3c5..c1aabca 100644
              self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
              self.unfenced = true;
              self.device.cmd_dispatch(self.commands, texture_width.div_ceil(8), texture_height.div_ceil(8), 1);
-@@ -4878,7 +5139,7 @@ impl Hardware {
+@@ -4878,7 +5281,7 @@ impl Hardware {
          // the host only reads it once this batch is done
          unsafe {
              self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
@@ -2452,7 +2883,7 @@ index 617c3c5..c1aabca 100644
              self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
              self.unfenced = true;
              self.device.cmd_dispatch(self.commands, width.div_ceil(8), height.div_ceil(8), 1);
-@@ -4939,7 +5200,7 @@ impl Hardware {
+@@ -4939,7 +5342,7 @@ impl Hardware {
          // the presenter only reads the target in a later submission, behind a barrier of its own
          unsafe {
              self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
@@ -2461,7 +2892,15 @@ index 617c3c5..c1aabca 100644
              self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
              self.unfenced = true;
              self.device.cmd_dispatch(self.commands, width.div_ceil(8), height.div_ceil(8), 1);
-@@ -5177,7 +5438,7 @@ impl Hardware {
+@@ -5170,14 +5573,14 @@ impl Hardware {
+     fn depth_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline), String> {
+         if self.depth.is_none() {
+             let bindings = [vk::DescriptorType::STORAGE_BUFFER, vk::DescriptorType::STORAGE_BUFFER, vk::DescriptorType::STORAGE_IMAGE];
+-            self.depth = Some(self.compute(DEPTH_SPIRV, &bindings, 7 * 4)?);
++            self.depth = Some(self.compute(DEPTH_SPIRV, &bindings, 8 * 4)?);
+         }
+         let depth = self.depth.as_ref().expect("made above");
+         Ok((depth.layout, depth.pipeline))
      }
  
      /// a compute pipeline running spirv, w/ a pushed descriptor per binding and push constants of push bytes
@@ -2470,7 +2909,7 @@ index 617c3c5..c1aabca 100644
          // safe bc it's plain object creation on our device, w/ create infos that live as long as each call
          unsafe {
              let words = ash::util::read_spv(&mut Cursor::new(spirv)).map_err(|e| e.to_string())?;
-@@ -5200,7 +5461,7 @@ impl Hardware {
+@@ -5200,7 +5603,7 @@ impl Hardware {
                  .device
                  .create_descriptor_set_layout(
                      &vk::DescriptorSetLayoutCreateInfo::default()
@@ -2479,7 +2918,7 @@ index 617c3c5..c1aabca 100644
                          .bindings(&bindings),
                      None,
                  )
-@@ -5214,6 +5475,7 @@ impl Hardware {
+@@ -5214,6 +5617,7 @@ impl Hardware {
                      None,
                  )
                  .map_err(vk_error("create a pipeline layout"))?;
@@ -2487,7 +2926,7 @@ index 617c3c5..c1aabca 100644
              let stage = vk::PipelineShaderStageCreateInfo::default()
                  .stage(vk::ShaderStageFlags::COMPUTE)
                  .module(shader)
-@@ -5416,6 +5678,7 @@ impl Hardware {
+@@ -5416,6 +5820,7 @@ impl Hardware {
                  .reset_command_buffer(frame.commands, vk::CommandBufferResetFlags::empty())
                  .map_err(vk_error("reset a command buffer"))?;
          }
@@ -2495,7 +2934,7 @@ index 617c3c5..c1aabca 100644
          let batch = frame.pending.take();
          self.add_times(frame.commands)?;
          self.free.push(frame);
-@@ -5439,6 +5702,7 @@ impl Hardware {
+@@ -5439,6 +5844,7 @@ impl Hardware {
  
      /// writes the given surfaces back to guest memory, from their captures when those still hold them,
      /// otherwise running the batch and reading them back
@@ -2503,7 +2942,7 @@ index 617c3c5..c1aabca 100644
      fn write_back<M: GpuMemory>(&mut self, memory: &mut M, dirty: Vec<usize>) -> Result<(), String> {
          self.mark(Work::Download, false);
          let (captured, others): (Vec<usize>, Vec<usize>) =
-@@ -5460,13 +5724,20 @@ impl Hardware {
+@@ -5460,13 +5866,20 @@ impl Hardware {
              }
              // safe bc the batch that filled the buffer is done, and nothing writes it again b4 this returns
              let data = unsafe { std::slice::from_raw_parts(buffer.mapped, buffer.size as usize) };
@@ -2525,7 +2964,7 @@ index 617c3c5..c1aabca 100644
          self.begin()?;
          self.end_rendering();
  
-@@ -5539,16 +5810,19 @@ impl Hardware {
+@@ -5539,16 +5952,19 @@ impl Hardware {
  
          self.submit()?;
          self.wait()?;
@@ -2546,7 +2985,7 @@ index 617c3c5..c1aabca 100644
              match factor(&self.surfaces[i]) {
                  1 => self.store(memory, i, data),
                  n => {
-@@ -5558,6 +5832,10 @@ impl Hardware {
+@@ -5558,6 +5974,10 @@ impl Hardware {
                  }
              }
          }
@@ -2557,7 +2996,7 @@ index 617c3c5..c1aabca 100644
          Ok(())
      }
  
-@@ -5743,6 +6021,7 @@ impl Drop for Hardware {
+@@ -5743,6 +6163,7 @@ impl Drop for Hardware {
                  self.device.destroy_shader_module(module, None);
              }
              self.device.destroy_pipeline_layout(self.layout, None);
@@ -2565,7 +3004,7 @@ index 617c3c5..c1aabca 100644
              self.device.destroy_descriptor_set_layout(self.set_layout, None);
              self.device.destroy_fence(self.fence, None);
              for frame in self.free.iter().chain(&self.in_flight) {
-@@ -5854,11 +6133,52 @@ fn renders_on(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
+@@ -5854,11 +6275,52 @@ fn renders_on(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
              instance.enumerate_device_extension_properties(device).unwrap_or_default(),
          )
      };
@@ -2623,7 +3062,7 @@ index 617c3c5..c1aabca 100644
  }
  
  /// the format a GPU draws depth buffers into, DEPTH_FORMAT (the console's 24 bits) or where it can't, FLOAT_DEPTH_FORMAT
-@@ -5896,7 +6216,24 @@ pub(crate) fn render_device(
+@@ -5896,7 +6358,24 @@ pub(crate) fn render_device(
  ) -> Result<SharedDevice, String> {
      let priorities = [1.0];
      let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
@@ -2649,7 +3088,7 @@ index 617c3c5..c1aabca 100644
      extensions.extend_from_slice(extra);
      extensions.extend(crate::instance::portability_subset(instance, physical).map(std::ffi::CStr::as_ptr));
      // safe bc the physical device came from this instance
-@@ -5929,8 +6266,15 @@ pub(crate) fn render_device(
+@@ -5929,8 +6408,15 @@ pub(crate) fn render_device(
      let mut info = vk::DeviceCreateInfo::default()
          .queue_create_infos(&queues)
          .enabled_extension_names(&extensions)
@@ -2667,7 +3106,7 @@ index 617c3c5..c1aabca 100644
      if dynamic.blend {
          info = info.push_next(&mut blend_state);
      }
-@@ -5939,10 +6283,11 @@ pub(crate) fn render_device(
+@@ -5939,10 +6425,11 @@ pub(crate) fn render_device(
      }
      // safe bc the caller checked the device has all of this
      let device = unsafe { instance.create_device(physical, &info, None) }.map_err(vk_error("create a device"))?;
@@ -2680,7 +3119,7 @@ index 617c3c5..c1aabca 100644
  }
  
  /// which of the blend state the device lets draws set as they go, none w/ ZAKURO_STATIC_BLEND set, to compare the two
-@@ -6015,7 +6360,7 @@ fn pick(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32), String> {
+@@ -6015,7 +6502,7 @@ fn pick(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32), String> {
          }
      }
      best.map(|(_, device, family)| (device, family))
@@ -12427,7 +12866,7 @@ index c35a919..aafcfd7 100644
              ctx.clone(),
              ViewportId::ROOT,
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..db54938 100644
+index 301e984..4d0c435 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -1,8 +1,11 @@
@@ -13418,7 +13857,7 @@ index 301e984..db54938 100644
          let mut attributes = Window::default_attributes().with_title("Zakuro").with_inner_size(size);
          if let Some((x, y)) = self.options.at {
              attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
-@@ -547,11 +1358,12 @@ impl ApplicationHandler for App {
+@@ -547,11 +1358,13 @@ impl ApplicationHandler for App {
          match backend {
              Ok((window, mut backend)) => {
                  log::info!("presenting with the {} backend", backend.name());
@@ -13429,10 +13868,11 @@ index 301e984..db54938 100644
                  backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
                  backend.set_stereo(self.active.stereo());
 +                zakuro_gpu::set_picture(self.settings.brightness, self.settings.gamma);
++                backend.set_vsync(self.settings.vsync);
                  self.gui = Some(Gui::new(&window));
                  self.window = Some(window);
                  self.backend = Some(backend);
-@@ -568,7 +1380,35 @@ impl ApplicationHandler for App {
+@@ -568,7 +1381,35 @@ impl ApplicationHandler for App {
          }
      }
  
@@ -13468,7 +13908,7 @@ index 301e984..db54938 100644
          // Tab is fast forward while a game runs, not a key for moving the UI's focus around
          let (tab, repeat) = match &event {
              WindowEvent::KeyboardInput { event, .. } => (event.physical_key == PhysicalKey::Code(KeyCode::Tab), event.repeat),
-@@ -601,6 +1441,9 @@ impl ApplicationHandler for App {
+@@ -601,6 +1442,9 @@ impl ApplicationHandler for App {
              WindowEvent::MouseInput { state, button, .. } => {
                  if button == MouseButton::Left {
                      self.mouse_down = state == ElementState::Pressed && !self.pointer_taken(consumed);
@@ -13478,7 +13918,7 @@ index 301e984..db54938 100644
                      self.touch();
                  }
                  if button == MouseButton::Right {
-@@ -620,90 +1463,478 @@ impl ApplicationHandler for App {
+@@ -620,90 +1464,478 @@ impl ApplicationHandler for App {
      }
  
      fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
@@ -14018,7 +14458,7 @@ index 301e984..db54938 100644
          }
          self.apply_layout();
          started
-@@ -724,6 +1955,10 @@ impl App {
+@@ -724,6 +1956,10 @@ impl App {
              config.dlc = dlc.into_iter().map(|dlc| dlc.path).collect();
              config.dlp_child = dlp_child.map(|child| child.path);
          }
@@ -14029,7 +14469,7 @@ index 301e984..db54938 100644
          // a recording starts the clock at a known time, for playing it back
          let record = std::env::var_os("ZAKURO_RECORD").map(PathBuf::from);
          let clock = zakuro_core::memory::config::host_clock();
-@@ -753,6 +1988,8 @@ impl App {
+@@ -753,6 +1989,8 @@ impl App {
              .or_else(|| Some(library::Smdh::parse(system.title.as_ref()?.exefs_file("icon")?)?.name).filter(|name| !name.is_empty()))
              .or_else(|| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
              .unwrap_or_default();
@@ -14038,7 +14478,7 @@ index 301e984..db54938 100644
          let mut game = Running::new(system, path.to_owned(), name);
          game.replay = replay;
          if let Some(record) = record {
-@@ -798,6 +2035,9 @@ impl App {
+@@ -798,6 +2036,9 @@ impl App {
      }
  
      fn back_to_library(&mut self) {
@@ -14048,7 +14488,7 @@ index 301e984..db54938 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(room) = &self.room {
-@@ -810,6 +2050,7 @@ impl App {
+@@ -810,6 +2051,7 @@ impl App {
          self.keyboard.release();
          // what the game had of its own goes w/ it
          self.active = self.settings.clone();
@@ -14056,7 +14496,7 @@ index 301e984..db54938 100644
          self.apply_layout();
      }
  
-@@ -822,6 +2063,7 @@ impl App {
+@@ -822,6 +2064,7 @@ impl App {
          }
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -14064,7 +14504,7 @@ index 301e984..db54938 100644
          self.apply_layout();
      }
  
-@@ -847,6 +2089,45 @@ impl App {
+@@ -847,6 +2090,45 @@ impl App {
              // fast forward while it's held
              self.fast_forward_key = pressed && self.game.is_some();
          }
@@ -14110,7 +14550,7 @@ index 301e984..db54938 100644
          if pressed && !event.repeat {
              match code {
                  KeyCode::Escape if self.game.is_some() => {
-@@ -863,6 +2144,10 @@ impl App {
+@@ -863,6 +2145,10 @@ impl App {
                  KeyCode::F11 => self.toggle_fullscreen(),
                  KeyCode::F5 if self.game.is_some() => self.save_state(),
                  KeyCode::F8 if self.game.is_some() => self.load_state(),
@@ -14121,7 +14561,7 @@ index 301e984..db54938 100644
                  _ => {}
              }
          }
-@@ -882,12 +2167,52 @@ impl App {
+@@ -882,12 +2168,52 @@ impl App {
  
      /// takes in the controllers' buttons, a binding waiting for one takes it, and Home opens and closes the menu over the game
      fn poll_gamepads(&mut self) {
@@ -14174,7 +14614,7 @@ index 301e984..db54938 100644
              } else if button == gilrs::Button::Mode && self.game.is_some() {
                  self.menus.menu_open = !self.menus.menu_open;
                  self.keyboard.release();
-@@ -895,6 +2220,20 @@ impl App {
+@@ -895,6 +2221,20 @@ impl App {
          }
      }
  
@@ -14195,7 +14635,7 @@ index 301e984..db54938 100644
      /// is the pointer busy w/ something other than the game
      fn pointer_taken(&self, consumed: bool) -> bool {
          consumed || self.game.is_none() || self.menus.menu_open || self.gui.as_ref().is_some_and(Gui::wants_pointer)
-@@ -904,7 +2243,10 @@ impl App {
+@@ -904,7 +2244,10 @@ impl App {
      fn touch(&mut self) {
          let Some(window) = &self.window else { return };
          let size = window.inner_size();
@@ -14207,7 +14647,7 @@ index 301e984..db54938 100644
          // w/ the top screen alone there's nothing to touch
          let Some(bottom) = bottom else {
              self.keyboard.touch(None);
-@@ -915,12 +2257,16 @@ impl App {
+@@ -915,12 +2258,16 @@ impl App {
          let inside = x >= 0.0 && y >= 0.0 && x < bottom.width && y < bottom.height;
          self.keyboard.touch((self.mouse_down && inside).then(|| {
              let (u, v) = (x / bottom.width, y / bottom.height);
@@ -14225,7 +14665,7 @@ index 301e984..db54938 100644
              (((u * 320.0) as u16).min(319), ((v * 240.0) as u16).min(239))
          }));
      }
-@@ -960,6 +2306,7 @@ impl App {
+@@ -960,6 +2307,7 @@ impl App {
      }
  
      fn apply_volume(&self) {
@@ -14233,7 +14673,7 @@ index 301e984..db54938 100644
          if let Some(audio) = &self.audio {
              audio.set_volume(if self.settings.mute { 0.0 } else { self.settings.volume });
          }
-@@ -969,6 +2316,7 @@ impl App {
+@@ -969,6 +2317,7 @@ impl App {
      fn apply_settings(&mut self) {
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -14241,7 +14681,7 @@ index 301e984..db54938 100644
          if let Some(game) = &mut self.game {
              if game.system.gpu.interpolates() != self.active.frame_interpolation {
                  let on = game.system.set_interpolation(self.active.frame_interpolation);
-@@ -1036,8 +2384,20 @@ impl App {
+@@ -1036,12 +2385,25 @@ impl App {
          }
      }
  
@@ -14262,7 +14702,12 @@ index 301e984..db54938 100644
          if let Some(backend) = &mut self.backend {
              backend.set_top_width(self.active.top_shape.width());
              backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
-@@ -1049,8 +2409,9 @@ impl App {
+             backend.set_stereo(self.active.stereo());
++            backend.set_vsync(self.settings.vsync);
+         }
+         let scale = if self.options.scale.is_none() { self.active.scale.max(1) } else { self.scale };
+         if scale != self.scale || self.active.layout != self.layout || self.active.orientation != self.orientation || self.active.top_shape != self.top_shape {
+@@ -1049,8 +2411,9 @@ impl App {
              self.layout = self.active.layout;
              self.orientation = self.active.orientation;
              self.top_shape = self.active.top_shape;
@@ -14273,7 +14718,7 @@ index 301e984..db54938 100644
                  backend.set_orientation(self.orientation.screen_orientation());
              }
              // a full screen or maximized window keeps its size, resizing it would take it out of that, full screen fits it on leaving
-@@ -1193,6 +2554,12 @@ impl App {
+@@ -1193,6 +2556,12 @@ impl App {
                      let folder = zakuro_core::mods::dir(data_dir, program_id);
                      let made = std::fs::create_dir_all(folder.join("romfs")).and_then(|()| std::fs::create_dir_all(folder.join("textures")));
                      match made {
@@ -14286,7 +14731,7 @@ index 301e984..db54938 100644
                          Ok(()) => show_folder(&folder),
                          Err(error) => self.menus.message = Some(format!("The mods folder can't be made: {error}")),
                      }
-@@ -1205,6 +2572,21 @@ impl App {
+@@ -1205,6 +2574,21 @@ impl App {
                  }
              }
              Action::CancelWaiting => self.waiting.clear(),
@@ -14308,7 +14753,7 @@ index 301e984..db54938 100644
              Action::ChooseFolder => {
                  if let Some(folder) = rfd::FileDialog::new().set_title("Where your games are").pick_folder() {
                      self.settings.games = Some(folder.clone());
-@@ -1227,6 +2609,7 @@ impl App {
+@@ -1227,6 +2611,7 @@ impl App {
                  }
                  self.dlp_own = None;
              }
@@ -14316,7 +14761,7 @@ index 301e984..db54938 100644
              Action::ChooseCameraPicture => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the cameras")
-@@ -1238,6 +2621,7 @@ impl App {
+@@ -1238,6 +2623,7 @@ impl App {
                      self.apply_settings();
                  }
              }
@@ -14324,7 +14769,7 @@ index 301e984..db54938 100644
              Action::ChooseBackground => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the library")
-@@ -1341,8 +2725,13 @@ impl App {
+@@ -1341,8 +2727,13 @@ impl App {
              self.next_frame = now;
          }
          self.library.poll();
@@ -14338,7 +14783,7 @@ index 301e984..db54938 100644
          // a room that went away takes the game's local wireless w/ it
          if self.room.as_ref().is_some_and(|room| !room.open()) {
              self.leave_room();
-@@ -1352,12 +2741,39 @@ impl App {
+@@ -1352,12 +2743,39 @@ impl App {
  
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
@@ -14382,7 +14827,7 @@ index 301e984..db54938 100644
          if fast {
              // the output waits out fast forward instead of running dry
              if let Some(audio) = &self.audio {
-@@ -1384,8 +2800,12 @@ impl App {
+@@ -1384,8 +2802,12 @@ impl App {
          }
  
          self.next_frame += FRAME_TIME;
@@ -14396,7 +14841,7 @@ index 301e984..db54938 100644
                  // n frames in one frame's time, never more than a frame behind
                  Some(times) => (self.next_frame - FRAME_TIME + FRAME_TIME / times).max(Instant::now() - FRAME_TIME),
                  // nothing to wait for
-@@ -1424,7 +2844,12 @@ impl App {
+@@ -1424,7 +2846,12 @@ impl App {
              }
              if let Some(window) = &self.window {
                  let title = match &self.game {
@@ -14410,7 +14855,7 @@ index 301e984..db54938 100644
                      None => "Zakuro".to_owned(),
                  };
                  window.set_title(&title);
-@@ -1443,19 +2868,162 @@ impl App {
+@@ -1443,19 +2870,162 @@ impl App {
  
      /// runs one frame of the game
      fn emulate(&mut self) {
@@ -14575,7 +15020,7 @@ index 301e984..db54938 100644
          // the overlay reads the game the program was built on, not another one its library opened
          let ours = self.linked.as_ref().is_none_or(|linked| game.system.title.as_ref().is_some_and(|title| title.program_id() == linked.program_id()));
          if let Some(overlay) = self.overlay.as_mut().filter(|_| ours) {
-@@ -1611,6 +3179,11 @@ impl App {
+@@ -1611,6 +3181,11 @@ impl App {
      fn save_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -14587,7 +15032,7 @@ index 301e984..db54938 100644
          let Some(game) = &mut self.game else { return };
          let started = Instant::now();
          let saved = game.system.save_state().and_then(|bytes| {
-@@ -1622,6 +3195,8 @@ impl App {
+@@ -1622,6 +3197,8 @@ impl App {
          });
          match saved {
              Ok(()) => {
@@ -14596,7 +15041,7 @@ index 301e984..db54938 100644
                  log::info!("saved the state to {} in {:?}", path.display(), started.elapsed());
                  self.menus.toast = Some((format!("Saved to slot {slot}"), Instant::now()));
              }
-@@ -1635,17 +3210,25 @@ impl App {
+@@ -1635,17 +3212,25 @@ impl App {
      fn load_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -14624,7 +15069,7 @@ index 301e984..db54938 100644
                  self.menus.menu_open = false;
                  // the overlay's line was about the memory b4, the next frame gives the one about the state
                  self.overlay_corner = None;
-@@ -1658,6 +3241,824 @@ impl App {
+@@ -1658,6 +3243,826 @@ impl App {
          self.next_frame = Instant::now();
      }
  
@@ -15035,6 +15480,7 @@ index 301e984..db54938 100644
 +                Row::new("HDR", Some(hdr_state(self.settings.hdr).to_owned()), "For an HDR screen with Windows' HDR turned on. Switching it on or off takes effect the next time the game starts."),
 +                Row::new("HDR brightness", Some(format!("{} nits", self.settings.hdr_white)), "How bright white is in HDR, 80 to 1000 nits: left and right by 1, A by 25. The brightest parts go up to 2.5 times that. Try 200, more for a bright room."),
 +                Row::new("Pixel textures", on(self.settings.pixel_textures), "Sprites and textures up close keep their 3DS pixels instead of being smoothed. The 3D stays sharp at your resolution."),
++                Row::new("V-Sync", on(self.settings.vsync), "On: no tearing. Off: each picture is shown the moment it's done, which can tear but reacts a little sooner."),
 +            ],
 +            Tab::TestSpots => {
 +                let id = self.program_id().unwrap_or(0);
@@ -15371,6 +15817,7 @@ index 301e984..db54938 100644
 +                        self.settings.pixel_textures = !self.settings.pixel_textures;
 +                        self.menus.toast = Some((format!("Pixel textures {}", if self.settings.pixel_textures { "on" } else { "off" }), Instant::now()));
 +                    }
++                    13 => self.settings.vsync = !self.settings.vsync,
 +                    _ => return,
 +                }
 +                self.apply_settings();
@@ -15449,7 +15896,7 @@ index 301e984..db54938 100644
      /// the file of the running game's cheats
      fn cheats_path(&self) -> Option<PathBuf> {
          let program_id = self.game.as_ref()?.system.title.as_ref()?.program_id();
-@@ -1683,6 +4084,7 @@ impl App {
+@@ -1683,6 +4088,7 @@ impl App {
              .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
              .map(ago);
          let program_id = self.program_id();
@@ -15457,7 +15904,7 @@ index 301e984..db54938 100644
          let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
          let show_fps = self.settings.show_fps;
          let game = self.game.as_ref().map(|game| (game.name.clone(), game.fps, game.system.recompiled.is_some()));
-@@ -1701,6 +4103,8 @@ impl App {
+@@ -1701,6 +4107,8 @@ impl App {
              game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
          });
          let corner = self.overlay_corner.clone().filter(|_| game.is_some());
@@ -15466,7 +15913,7 @@ index 301e984..db54938 100644
          let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);
          let mut actions = Vec::new();
          let overlay = gui.frame(window, |ui| {
-@@ -1711,7 +4115,11 @@ impl App {
+@@ -1711,7 +4119,11 @@ impl App {
                          menus::corner(ui.ctx(), text);
                      }
                  }
@@ -15479,7 +15926,7 @@ index 301e984..db54938 100644
              }
              let own = program_id.is_some_and(|id| settings.has_own(id));
              actions.extend(menus.settings(ui.ctx(), settings, own));
-@@ -1725,6 +4133,12 @@ impl App {
+@@ -1725,6 +4137,12 @@ impl App {
              if let Some(request) = &keyboard {
                  actions.extend(menus.keyboard(ui.ctx(), request));
              }
@@ -15492,7 +15939,7 @@ index 301e984..db54938 100644
              actions.extend(menus.compiler_offer(ui.ctx()));
              menus.message(ui.ctx());
          });
-@@ -1833,6 +4247,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
+@@ -1833,6 +4251,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
  /// keeps the renderer kind referenced even when a backend feature is off
  const _: RendererKind = RendererKind::Software;
  
@@ -15504,7 +15951,7 @@ index 301e984..db54938 100644
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -1848,3 +4267,22 @@ mod tests {
+@@ -1848,3 +4271,22 @@ mod tests {
          assert!(!skips_showing(false, true, true, 0), "paused");
      }
  }
@@ -15540,7 +15987,7 @@ index 8a5163d..8bd1675 100644
      zakuro::run(None);
  }
 diff --git a/crates/zakuro/src/menus.rs b/crates/zakuro/src/menus.rs
-index d3478f8..ae6ccec 100644
+index d3478f8..50abbe3 100644
 --- a/crates/zakuro/src/menus.rs
 +++ b/crates/zakuro/src/menus.rs
 @@ -57,6 +57,8 @@ pub enum Action {
@@ -15796,7 +16243,13 @@ index d3478f8..ae6ccec 100644
                      actions.push(Action::Fullscreen);
                  }
                  ui.add_space(4.0);
-@@ -728,8 +930,22 @@ impl Menus {
+@@ -724,12 +926,28 @@ impl Menus {
+                 });
+                 let interpolates = settings.hardware_rasterizer && settings.renderer == Renderer::Vulkan;
+                 ui.add_enabled_ui(interpolates, |ui| interpolation(ui, &mut settings.frame_interpolation));
++                ui.checkbox(&mut settings.vsync, "V-Sync")
++                    .on_hover_text("On: no tearing. Off: each picture is shown the moment it's done, which can tear but reacts a little sooner.");
+                 window_scale(ui, &mut settings.scale);
                  screens(ui, &mut settings.layout);
                  rotation(ui, &mut settings.orientation);
                  filter(ui, &mut settings.filter);
@@ -15819,7 +16272,7 @@ index d3478f8..ae6ccec 100644
                  stereo_3d(ui, &mut settings.stereo);
                  let stereo = settings.stereo != Stereo3d::Off;
                  ui.add_enabled_ui(stereo, |ui| depth_3d(ui, &mut settings.depth_3d));
-@@ -777,6 +993,8 @@ impl Menus {
+@@ -777,6 +995,8 @@ impl Menus {
                  ui.heading("Sound");
                  ui.add(egui::Slider::new(&mut settings.volume, 0.0..=1.0).text("Volume").show_value(false));
                  ui.checkbox(&mut settings.mute, "Mute");
@@ -15828,7 +16281,7 @@ index d3478f8..ae6ccec 100644
  
                  ui.separator();
                  ui.heading("Interface");
-@@ -823,6 +1041,23 @@ impl Menus {
+@@ -823,6 +1043,23 @@ impl Menus {
                  }
                  ui.label(RichText::new("Drag with the right mouse button to tilt the console, for games that use the motion sensors.").weak());
  
@@ -15852,7 +16305,7 @@ index d3478f8..ae6ccec 100644
                  ui.separator();
                  ui.heading("Controller");
                  egui::Grid::new("controller").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
-@@ -1303,3 +1538,516 @@ mod tests {
+@@ -1303,3 +1540,516 @@ mod tests {
          assert_eq!(key_name(KeyCode::Enter), "Enter");
      }
  }
@@ -17283,13 +17736,14 @@ index 0000000..0c6b2a1
 +    Some(dir)
 +}
 diff --git a/crates/zakuro/src/present.rs b/crates/zakuro/src/present.rs
-index 9f021d9..b96fae9 100644
+index 9f021d9..4f180a9 100644
 --- a/crates/zakuro/src/present.rs
 +++ b/crates/zakuro/src/present.rs
-@@ -73,6 +73,26 @@ impl Backend {
+@@ -73,10 +73,41 @@ impl Backend {
          }
      }
  
+-    /// does showing a frame wait for the display, the OpenGL swap waits for vblank
 +    /// the window's surface is going away (an Android app left): true when the backend can do w/o one till resume
 +    pub fn suspend(&mut self) -> bool {
 +        match self {
@@ -17310,9 +17764,25 @@ index 9f021d9..b96fae9 100644
 +        }
 +    }
 +
-     /// does showing a frame wait for the display, the OpenGL swap waits for vblank
++    /// has the OpenGL swap wait for vblank or not, the Vulkan presenter looks itself
++    pub fn set_vsync(&mut self, on: bool) {
++        zakuro_gpu::set_vsync(on);
++        if let Backend::OpenGl { context, surface, .. } = self {
++            let interval = if on { SwapInterval::Wait(std::num::NonZeroU32::MIN) } else { SwapInterval::DontWait };
++            if let Err(error) = surface.set_swap_interval(context, interval) {
++                log::warn!("could not switch V-Sync, {error}");
++            }
++        }
++    }
++
++    /// does showing a frame wait for the display, the OpenGL swap waits for vblank w/ V-Sync on
      pub fn waits_for_display(&self) -> bool {
          match self {
+-            Backend::OpenGl { .. } => true,
++            Backend::OpenGl { .. } => zakuro_gpu::vsync(),
+             Backend::Vulkan(presenter) => presenter.waits_for_display(),
+             Backend::None => false,
+         }
 diff --git a/crates/zakuro/src/pro_controller.rs b/crates/zakuro/src/pro_controller.rs
 index 76f13aa..9dc4525 100644
 --- a/crates/zakuro/src/pro_controller.rs
@@ -19208,7 +19678,7 @@ index 6d8b6b7..33d6ca2 100644
      fn modules_are_cro_files_and_static_crs() {
          assert!(is_module("cro/Battle.cro") && is_module("Battle.CRO") && is_module("static.crs"));
 diff --git a/crates/zakuro/src/settings.rs b/crates/zakuro/src/settings.rs
-index 5f8d429..d3a32d4 100644
+index 5f8d429..a621a35 100644
 --- a/crates/zakuro/src/settings.rs
 +++ b/crates/zakuro/src/settings.rs
 @@ -26,10 +26,11 @@ pub enum Screens {
@@ -19268,13 +19738,15 @@ index 5f8d429..d3a32d4 100644
      /// draw a picture in between each two of a game at 30 fps
      pub frame_interpolation: bool,
      /// run a game's recompiled code when it has some, instead of interpreting everything
-@@ -565,7 +575,13 @@ pub struct Settings {
+@@ -565,7 +575,15 @@ pub struct Settings {
      /// 0 to 1
      pub volume: f32,
      pub mute: bool,
 +    /// play the bass cut titles put on their sound for the console's small speakers, see dsp_voices::set_speaker_filter
 +    pub speaker_filter: bool,
      pub show_fps: bool,
++    /// whole pictures only, off shows each the moment it's done, tearing and all
++    pub vsync: bool,
 +    /// how bright the screens show, 1 as the console shows them
 +    pub brightness: f32,
 +    /// lifts the dark and middle tones above 1 while white stays white, 1 as the console shows them
@@ -19282,7 +19754,7 @@ index 5f8d429..d3a32d4 100644
      /// a picture behind the library
      pub background: Option<PathBuf>,
      /// how much of it shows, 0 to 1
-@@ -583,6 +599,30 @@ pub struct Settings {
+@@ -583,6 +601,30 @@ pub struct Settings {
      /// what the console's mic hears
      #[serde(deserialize_with = "or_default")]
      pub microphone: MicrophoneSource,
@@ -19313,7 +19785,7 @@ index 5f8d429..d3a32d4 100644
      /// the name the player goes by in rooms, the console's own too
      pub nickname: String,
      /// the number that tells this console apart over local wireless, made once
-@@ -602,6 +642,7 @@ impl Default for Settings {
+@@ -602,6 +644,7 @@ impl Default for Settings {
              hardware_rasterizer: true,
              resolution: 3,
              texture_packs: true,
@@ -19321,7 +19793,7 @@ index 5f8d429..d3a32d4 100644
              frame_interpolation: false,
              recompiled: true,
              scale: 2,
-@@ -609,13 +650,19 @@ impl Default for Settings {
+@@ -609,13 +652,20 @@ impl Default for Settings {
              orientation: Orientation::North,
              filter: Filter::Smooth,
              integer_scale: false,
@@ -19336,12 +19808,13 @@ index 5f8d429..d3a32d4 100644
              mute: false,
 +            speaker_filter: false,
              show_fps: false,
++            vsync: true,
 +            brightness: 1.0,
 +            gamma: 1.0,
              background: None,
              background_opacity: 0.35,
              keys: Keys::default(),
-@@ -625,6 +672,16 @@ impl Default for Settings {
+@@ -625,6 +675,16 @@ impl Default for Settings {
              camera: CameraSource::Webcam,
              camera_picture: None,
              microphone: MicrophoneSource::Nothing,
@@ -19358,7 +19831,7 @@ index 5f8d429..d3a32d4 100644
              nickname: String::new(),
              console_id: 0,
              room_address: String::new(),
-@@ -651,6 +708,7 @@ impl GameSettings {
+@@ -651,6 +711,7 @@ impl GameSettings {
          settings.hardware_rasterizer = self.hardware_rasterizer.unwrap_or(settings.hardware_rasterizer);
          settings.resolution = self.resolution.unwrap_or(settings.resolution);
          settings.texture_packs = self.texture_packs.unwrap_or(settings.texture_packs);
@@ -19366,7 +19839,7 @@ index 5f8d429..d3a32d4 100644
          settings.frame_interpolation = self.frame_interpolation.unwrap_or(settings.frame_interpolation);
          settings.scale = self.scale.unwrap_or(settings.scale);
          settings.layout = self.layout.unwrap_or(settings.layout);
-@@ -662,6 +720,7 @@ impl GameSettings {
+@@ -662,6 +723,7 @@ impl GameSettings {
          settings.depth_3d = self.depth_3d.unwrap_or(settings.depth_3d);
          settings.language = self.language.unwrap_or(settings.language);
          settings.recompiled = self.recompiled.unwrap_or(settings.recompiled);
@@ -19374,7 +19847,7 @@ index 5f8d429..d3a32d4 100644
      }
  }
  
-@@ -702,7 +761,10 @@ impl Settings {
+@@ -702,7 +764,10 @@ impl Settings {
      /// the saved settings, or the defaults when there are none
      pub fn load() -> Settings {
          let Some(path) = path() else { return Settings::default() };
@@ -19386,7 +19859,7 @@ index 5f8d429..d3a32d4 100644
              Ok(text) => toml::from_str(&text).unwrap_or_else(|error| {
                  // kept aside, the next save would write over it
                  let aside = path.with_extension("toml.bad");
-@@ -732,6 +794,9 @@ fn write(path: &Path, text: &str) -> std::io::Result<()> {
+@@ -732,6 +797,9 @@ fn write(path: &Path, text: &str) -> std::io::Result<()> {
      std::fs::write(path, text)
  }
  
@@ -19396,7 +19869,7 @@ index 5f8d429..d3a32d4 100644
  /// the system's place for a program's settings
  fn path() -> Option<PathBuf> {
      let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-@@ -742,7 +807,7 @@ fn path() -> Option<PathBuf> {
+@@ -742,7 +810,7 @@ fn path() -> Option<PathBuf> {
      } else {
          var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|home| home.join(".config")))
      };
@@ -19405,7 +19878,7 @@ index 5f8d429..d3a32d4 100644
  }
  
  #[cfg(test)]
-@@ -830,3 +895,6 @@ mod tests {
+@@ -830,3 +898,6 @@ mod tests {
          assert_eq!(layout, Screens::Stacked);
      }
  }
