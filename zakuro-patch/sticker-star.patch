@@ -2145,7 +2145,7 @@ index d454dc0..fc9ddef 100644
      /// and a link back up doesn't get gone round
      #[test]
 diff --git a/crates/zakuro-gpu/src/raster/hardware.rs b/crates/zakuro-gpu/src/raster/hardware.rs
-index 617c3c5..94905f6 100644
+index 617c3c5..d38030c 100644
 --- a/crates/zakuro-gpu/src/raster/hardware.rs
 +++ b/crates/zakuro-gpu/src/raster/hardware.rs
 @@ -37,6 +37,10 @@ use hasher::{QuickMap, QuickSet};
@@ -2168,7 +2168,34 @@ index 617c3c5..94905f6 100644
  }
  
  struct Image {
-@@ -1483,13 +1489,197 @@ fn compile_pipeline(
+@@ -437,6 +443,8 @@ struct Surface {
+     checked: bool,
+     /// the rows drawn into since guest memory last got the image, rows of memory from the buffer's start, whole rows of tiles
+     dirty: Option<(u32, u32)>,
++    /// when it was last drawn into, higher is later, among all of them
++    drawn_at: u64,
+     /// the rows of those whose reads the CPU was told to ask for first
+     guarded: Option<(u32, u32)>,
+     /// and those its writes have to wait for, see guard_writes
+@@ -580,6 +588,7 @@ impl Surface {
+             Some((from, to)) => (from.min(rows.0), to.max(rows.1)),
+             None => rows,
+         });
++        self.drawn_at = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+         self.replaced();
+     }
+ 
+@@ -720,6 +729,9 @@ fn save_pipeline_cache(device: &ash::Device, cache: vk::PipelineCache, path: &st
+ /// how long the compiler thread waits between keeping what it compiled, a run that ends badly loses no more than that
+ const SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+ 
++/// counts the times any surface got drawn into, see Surface::drawn_at
++static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
++
+ /// how much a surface holds the latest of some of its rows of memory, among those over the same rows,
+ /// what the GPU drew there and guest memory lacks first,
+ /// then the taller one (titles draw a shorter buffer into its start)
+@@ -1483,13 +1495,197 @@ fn compile_pipeline(
          .map_err(|(_, error)| format!("could not create a pipeline, {error}"))
  }
  
@@ -2367,7 +2394,7 @@ index 617c3c5..94905f6 100644
      queue: vk::Queue,
      memory_types: vk::PhysicalDeviceMemoryProperties,
      uniform_alignment: u64,
-@@ -1610,6 +1800,10 @@ pub struct Hardware {
+@@ -1610,6 +1806,10 @@ pub struct Hardware {
      twin_draws: Vec<Recorded>,
      /// textures copied from twins, as copies has those from surfaces
      twin_copies: QuickMap<DrawnTexture, Copied>,
@@ -2378,7 +2405,7 @@ index 617c3c5..94905f6 100644
      /// the batch the draw a draw in between follows staged its vertices and indices in, and where, the one in between reads them too
      twinned_inputs: Option<(u64, Staged, Staged, bool)>,
      batch: u64,
-@@ -1653,7 +1847,7 @@ impl Hardware {
+@@ -1653,7 +1853,7 @@ impl Hardware {
          // safe bc the physical device came from this instance
          let properties = unsafe { instance.get_physical_device_properties(physical) };
          let name = properties.device_name_as_c_str().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -2387,7 +2414,7 @@ index 617c3c5..94905f6 100644
  
          // safe bc everything below is made from the device just created, w/ create infos that live as long as each call
          unsafe {
-@@ -1699,7 +1893,7 @@ impl Hardware {
+@@ -1699,7 +1899,7 @@ impl Hardware {
              let set_layout = device
                  .create_descriptor_set_layout(
                      &vk::DescriptorSetLayoutCreateInfo::default()
@@ -2396,7 +2423,7 @@ index 617c3c5..94905f6 100644
                          .bindings(&bindings),
                      None,
                  )
-@@ -1708,6 +1902,7 @@ impl Hardware {
+@@ -1708,6 +1908,7 @@ impl Hardware {
              let layout = device
                  .create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&set_layouts), None)
                  .map_err(vk_error("create a pipeline layout"))?;
@@ -2404,7 +2431,7 @@ index 617c3c5..94905f6 100644
              let module = |spirv: &[u8]| -> Result<vk::ShaderModule, String> {
                  let words = ash::util::read_spv(&mut Cursor::new(spirv)).map_err(|e| e.to_string())?;
                  device
-@@ -1725,6 +1920,7 @@ impl Hardware {
+@@ -1725,6 +1926,7 @@ impl Hardware {
                  size: 0,
                  mapped: std::ptr::null_mut(),
                  incoherent: false,
@@ -2412,7 +2439,7 @@ index 617c3c5..94905f6 100644
              };
              let depth_format = depth_format(&instance, physical).ok_or("the GPU can't draw into a depth and stencil format")?;
              if depth_format == FLOAT_DEPTH_FORMAT {
-@@ -1845,6 +2041,8 @@ impl Hardware {
+@@ -1845,6 +2047,8 @@ impl Hardware {
                  twins: false,
                  twin_draws: Vec::new(),
                  twin_copies: QuickMap::default(),
@@ -2421,7 +2448,7 @@ index 617c3c5..94905f6 100644
                  twinned_inputs: None,
                  batch: 0,
                  name,
-@@ -1965,7 +2163,8 @@ impl Hardware {
+@@ -1965,7 +2169,8 @@ impl Hardware {
                  }
              };
              let incoherent = !flags.contains(vk::MemoryPropertyFlags::HOST_COHERENT);
@@ -2431,7 +2458,7 @@ index 617c3c5..94905f6 100644
          }
      }
  
-@@ -2092,6 +2291,7 @@ impl Hardware {
+@@ -2092,6 +2297,7 @@ impl Hardware {
              self.recording = true;
              self.set = Set::default();
              self.pushed = [None; BINDINGS];
@@ -2439,7 +2466,15 @@ index 617c3c5..94905f6 100644
              self.start_timing()?;
              // the batch b4 may still be running
              self.unfenced = true;
-@@ -2494,7 +2694,11 @@ impl Hardware {
+@@ -2469,6 +2675,7 @@ impl Hardware {
+                     watch: None,
+                     checked: false,
+                     dirty: None,
++                    drawn_at: 0,
+                     guarded: None,
+                     write_guarded: None,
+                     cleared: None,
+@@ -2494,7 +2701,11 @@ impl Hardware {
          let row = self.surfaces[index].row_bytes();
          let (from, to) = rows.map_or((addr, size), |(start, end)| (addr + start * row, (end - start) * row));
          let others: Vec<usize> = (0..self.surfaces.len())
@@ -2452,7 +2487,7 @@ index 617c3c5..94905f6 100644
              .collect();
          if !others.is_empty() {
              self.write_back(memory, others)?;
-@@ -2511,6 +2715,12 @@ impl Hardware {
+@@ -2511,6 +2722,12 @@ impl Hardware {
          let same = unchanged
              || (!stale && memory.slice(addr, size as usize).is_some_and(|now| self.surfaces[index].shadows(whole.clone(), now)));
          if !same {
@@ -2465,7 +2500,7 @@ index 617c3c5..94905f6 100644
              bytes.resize(size as usize, 0);
              memory.read(addr, &mut bytes);
          }
-@@ -2534,6 +2744,46 @@ impl Hardware {
+@@ -2534,6 +2751,46 @@ impl Hardware {
          Ok(index)
      }
  
@@ -2512,7 +2547,7 @@ index 617c3c5..94905f6 100644
      /// the GPU drew rows of a surface that other surfaces over the same memory hold older,
      /// the next use of one looks at memory again after what this one drew gets written back
      /// the other buffer of the same draw is left alone, titles pack color and depth next to each other
-@@ -2544,7 +2794,7 @@ impl Hardware {
+@@ -2544,7 +2801,7 @@ impl Hardware {
          let (start, end) = (start / 8 * 8, end.div_ceil(8).saturating_mul(8).min(s.height));
          let (addr, len) = (s.addr + start * row, end.saturating_sub(start) * row);
          for i in 0..self.surfaces.len() {
@@ -2521,7 +2556,7 @@ index 617c3c5..94905f6 100644
                  self.surfaces[i].checked = false;
              }
          }
-@@ -3055,6 +3305,10 @@ impl Hardware {
+@@ -3055,6 +3312,10 @@ impl Hardware {
      fn cached(&mut self, key: PipelineKey) -> Option<vk::Pipeline> {
          let modules = [self.vertex_module(key.vertex), fragment_module(self.fragment_modules(), &key)];
          let started = std::time::Instant::now();
@@ -2532,7 +2567,7 @@ index 617c3c5..94905f6 100644
          let flags = vk::PipelineCreateFlags::FAIL_ON_PIPELINE_COMPILE_REQUIRED;
          let pipeline = compile_pipeline(&self.device, self.pipeline_cache, self.layout, modules, &key, flags, self.dynamic, self.depth_format).ok()?;
          log::debug!(
-@@ -3822,6 +4076,11 @@ impl Hardware {
+@@ -3822,6 +4083,11 @@ impl Hardware {
                              }
                          }
                      };
@@ -2544,7 +2579,7 @@ index 617c3c5..94905f6 100644
                      samplers[unit] = self.sampler(filtering)?;
                      enabled |= 1 << unit;
                  }
-@@ -4181,7 +4440,7 @@ impl Hardware {
+@@ -4181,7 +4447,7 @@ impl Hardware {
                  }
              }
              if !writes.is_empty() {
@@ -2553,7 +2588,7 @@ index 617c3c5..94905f6 100644
              }
              self.draws += 1;
              match vertex_infos {
-@@ -4300,6 +4559,29 @@ impl Hardware {
+@@ -4300,6 +4566,29 @@ impl Hardware {
          let input_kind = Kind::Color(t.input_format);
          let output_kind = Kind::Color(t.output_format);
          let output_size = (t.output_width, t.output_height);
@@ -2583,7 +2618,7 @@ index 617c3c5..94905f6 100644
          // a tiled output of part of a tile goes to the CPU, which leaves out the pixels the layout puts past its end, like draws do
          let whole = t.output_width.is_multiple_of(8) && t.output_height.is_multiple_of(8);
          // flipped, an input shorter than the output fills the output's last rows, the CPU puts those where they go
-@@ -4336,7 +4618,7 @@ impl Hardware {
+@@ -4336,7 +4625,7 @@ impl Hardware {
          let read_start = addr as u64 + row as u64 * row_bytes;
          let read_end = read_start + rows as u64 * row_bytes;
          let output_end = t.output as u64 + (t.output_width * t.output_height * output_kind.bytes()) as u64;
@@ -2592,7 +2627,7 @@ index 617c3c5..94905f6 100644
              return Ok(false);
          }
          self.begin()?;
-@@ -4344,6 +4626,9 @@ impl Hardware {
+@@ -4344,6 +4633,9 @@ impl Hardware {
          let (source, target) = loop {
              // the rows it reads, what's drawn over the rest stays on the GPU
              let source = self.surface_rows(memory, addr, input_size, input_kind, tiled, Some((row, row + rows)))?;
@@ -2602,7 +2637,7 @@ index 617c3c5..94905f6 100644
              let target = self.surface(memory, t.output, output_size, output_kind, t.output_tiled)?;
              if self.surfaces[source].checked && self.surfaces[target].checked {
                  break (source, target);
-@@ -4400,6 +4685,104 @@ impl Hardware {
+@@ -4400,6 +4692,104 @@ impl Hardware {
              self.upright_image(target, true)?;
          }
          self.submit()?;
@@ -2707,7 +2742,7 @@ index 617c3c5..94905f6 100644
          Ok(true)
      }
  
-@@ -4542,7 +4925,7 @@ impl Hardware {
+@@ -4542,7 +4932,7 @@ impl Hardware {
          // safe bc we're recording, outside rendering, on images in the general layout made for storage
          unsafe {
              self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
@@ -2716,7 +2751,7 @@ index 617c3c5..94905f6 100644
              self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &bytes);
              self.unfenced = true;
              self.device.cmd_dispatch(self.commands, size.0.div_ceil(8), size.1.div_ceil(8), 1);
-@@ -4550,13 +4933,13 @@ impl Hardware {
+@@ -4550,13 +4940,13 @@ impl Hardware {
          Ok(())
      }
  
@@ -2732,7 +2767,7 @@ index 617c3c5..94905f6 100644
          let depth = match texture.format {
              ColorFormat::Rgba8 => Some(Kind::Depth(4)),
              ColorFormat::Rgb8 => Some(Kind::Depth(3)),
-@@ -4564,22 +4947,33 @@ impl Hardware {
+@@ -4564,22 +4954,33 @@ impl Hardware {
          };
          let kinds = [Some(Kind::Color(texture.format)), depth];
          let tile_rows = 8 * texture.width * Kind::Color(texture.format).bytes();
@@ -2770,7 +2805,7 @@ index 617c3c5..94905f6 100644
      }
  
      /// is a texture rows of a surface the GPU drew and guest memory didn't get back, draw then copies it on the GPU
-@@ -4588,17 +4982,20 @@ impl Hardware {
+@@ -4588,17 +4989,20 @@ impl Hardware {
      /// the texture comes from memory once what was drawn is written back
      pub(crate) fn holds(&self, texture: &DrawnTexture) -> bool {
          let Some((index, row)) = self.texture_source(texture) else { return false };
@@ -2794,7 +2829,7 @@ index 617c3c5..94905f6 100644
          surface.dirty.is_some() && !changed && !stale
      }
  
-@@ -4609,6 +5006,7 @@ impl Hardware {
+@@ -4609,6 +5013,7 @@ impl Hardware {
      /// replace the scaled frame
      pub(crate) fn holds_unchanged<M: GpuMemory>(&self, memory: &mut M, texture: &DrawnTexture) -> bool {
          let Some((index, row)) = self.texture_source(texture) else { return false };
@@ -2802,7 +2837,7 @@ index 617c3c5..94905f6 100644
          let surface = &self.surfaces[index];
          if !matches!(surface.kind, Kind::Color(_)) || surface.dirty.is_some() || surface.stale.is_some() {
              return false;
-@@ -4640,7 +5038,10 @@ impl Hardware {
+@@ -4640,7 +5045,10 @@ impl Hardware {
              true => self.surfaces[source].twin_generation,
              false => self.surfaces[source].generation,
          };
@@ -2814,7 +2849,7 @@ index 617c3c5..94905f6 100644
          let memory = if rows < texture.height {
              if bound.texels.len() != (texture.width * texture.height) as usize {
                  return Err("a texture reaching past the buffer drawn into it came without its texels".to_owned());
-@@ -4668,7 +5069,7 @@ impl Hardware {
+@@ -4668,7 +5076,7 @@ impl Hardware {
          }
          let (view, image) = (self.copies(twin)[texture].image.view, self.copies(twin)[texture].image.image);
          if memory.is_some() {
@@ -2823,7 +2858,7 @@ index 617c3c5..94905f6 100644
              self.texture(bound)?;
              let key = Arc::as_ptr(&bound.texels) as *const u8 as usize;
              let from = self.textures.get(&key).ok_or("a texture reaching past the buffer drawn into it was not uploaded")?.image.image;
-@@ -4676,7 +5077,8 @@ impl Hardware {
+@@ -4676,7 +5084,8 @@ impl Hardware {
              self.barrier();
              let n = self.scale;
              let rect = |n: u32| {
@@ -2833,7 +2868,7 @@ index 617c3c5..94905f6 100644
                  [vk::Offset3D { x: 0, y: top, z: 0 }, vk::Offset3D { x: width, y: bottom, z: 1 }]
              };
              let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
-@@ -4697,7 +5099,7 @@ impl Hardware {
+@@ -4697,7 +5106,7 @@ impl Hardware {
              };
          }
          if let Kind::Depth(bytes) = self.surfaces[source].kind {
@@ -2842,7 +2877,7 @@ index 617c3c5..94905f6 100644
          } else {
              // the texture's rows run top first, the surface's bottom first, so the copy flips them,
              // and its pixels round to the format like memory would have them
-@@ -4739,8 +5141,9 @@ impl Hardware {
+@@ -4739,8 +5148,9 @@ impl Hardware {
      /// records a texture read out of a depth surface,
      /// its depth and stencil copied into a buffer and then made into the colors their bytes read as,
      /// or out of its twin
@@ -2853,7 +2888,7 @@ index 617c3c5..94905f6 100644
          let n = self.scale;
          let (width, height) = (self.surfaces[source].width * n, self.surfaces[source].height * n);
          let pixels = (width * height) as u64;
-@@ -4773,9 +5176,9 @@ impl Hardware {
+@@ -4773,9 +5183,9 @@ impl Hardware {
                  .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
                  .image_info(&target),
          ];
@@ -2865,7 +2900,7 @@ index 617c3c5..94905f6 100644
          let constants: Vec<u8> = constants.iter().flat_map(|c| c.to_le_bytes()).collect();
          // safe bc we're recording, outside rendering,
          // from a depth image in the general layout into a buffer big enough for both aspects,
-@@ -4790,7 +5193,7 @@ impl Hardware {
+@@ -4790,7 +5200,7 @@ impl Hardware {
              self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, samples, &regions);
              self.barrier();
              self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
@@ -2874,7 +2909,7 @@ index 617c3c5..94905f6 100644
              self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
              self.unfenced = true;
              self.device.cmd_dispatch(self.commands, texture_width.div_ceil(8), texture_height.div_ceil(8), 1);
-@@ -4878,7 +5281,7 @@ impl Hardware {
+@@ -4878,7 +5288,7 @@ impl Hardware {
          // the host only reads it once this batch is done
          unsafe {
              self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
@@ -2883,7 +2918,7 @@ index 617c3c5..94905f6 100644
              self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
              self.unfenced = true;
              self.device.cmd_dispatch(self.commands, width.div_ceil(8), height.div_ceil(8), 1);
-@@ -4939,7 +5342,7 @@ impl Hardware {
+@@ -4939,7 +5349,7 @@ impl Hardware {
          // the presenter only reads the target in a later submission, behind a barrier of its own
          unsafe {
              self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
@@ -2892,7 +2927,7 @@ index 617c3c5..94905f6 100644
              self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
              self.unfenced = true;
              self.device.cmd_dispatch(self.commands, width.div_ceil(8), height.div_ceil(8), 1);
-@@ -5170,14 +5573,14 @@ impl Hardware {
+@@ -5170,14 +5580,14 @@ impl Hardware {
      fn depth_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline), String> {
          if self.depth.is_none() {
              let bindings = [vk::DescriptorType::STORAGE_BUFFER, vk::DescriptorType::STORAGE_BUFFER, vk::DescriptorType::STORAGE_IMAGE];
@@ -2909,7 +2944,7 @@ index 617c3c5..94905f6 100644
          // safe bc it's plain object creation on our device, w/ create infos that live as long as each call
          unsafe {
              let words = ash::util::read_spv(&mut Cursor::new(spirv)).map_err(|e| e.to_string())?;
-@@ -5200,7 +5603,7 @@ impl Hardware {
+@@ -5200,7 +5610,7 @@ impl Hardware {
                  .device
                  .create_descriptor_set_layout(
                      &vk::DescriptorSetLayoutCreateInfo::default()
@@ -2918,7 +2953,7 @@ index 617c3c5..94905f6 100644
                          .bindings(&bindings),
                      None,
                  )
-@@ -5214,6 +5617,7 @@ impl Hardware {
+@@ -5214,6 +5624,7 @@ impl Hardware {
                      None,
                  )
                  .map_err(vk_error("create a pipeline layout"))?;
@@ -2926,7 +2961,7 @@ index 617c3c5..94905f6 100644
              let stage = vk::PipelineShaderStageCreateInfo::default()
                  .stage(vk::ShaderStageFlags::COMPUTE)
                  .module(shader)
-@@ -5416,6 +5820,7 @@ impl Hardware {
+@@ -5416,6 +5827,7 @@ impl Hardware {
                  .reset_command_buffer(frame.commands, vk::CommandBufferResetFlags::empty())
                  .map_err(vk_error("reset a command buffer"))?;
          }
@@ -2934,15 +2969,33 @@ index 617c3c5..94905f6 100644
          let batch = frame.pending.take();
          self.add_times(frame.commands)?;
          self.free.push(frame);
-@@ -5439,6 +5844,7 @@ impl Hardware {
+@@ -5439,8 +5851,25 @@ impl Hardware {
  
      /// writes the given surfaces back to guest memory, from their captures when those still hold them,
      /// otherwise running the batch and reading them back
 +    #[track_caller]
      fn write_back<M: GpuMemory>(&mut self, memory: &mut M, dirty: Vec<usize>) -> Result<(), String> {
          self.mark(Work::Download, false);
++        // a buffer kept apart from another over the same memory (see apart) leaves out what the other drew there since,
++        // or its older picture would land on that one: Sticker Star's album turns a page from a copy of the bottom screen
++        for &i in &dirty {
++            for j in 0..self.surfaces.len() {
++                let (old, new) = (&self.surfaces[i], &self.surfaces[j]);
++                if i == j || new.drawn_at <= old.drawn_at || !apart(old, new) {
++                    continue;
++                }
++                let Some((from, to)) = new.dirty else { continue };
++                let row = new.row_bytes();
++                let (addr, len) = (new.addr + from * row, (to - from) * row);
++                if old.dirty_overlaps(addr, len) {
++                    self.surfaces[i].supersede(addr, len);
++                }
++            }
++        }
          let (captured, others): (Vec<usize>, Vec<usize>) =
-@@ -5460,13 +5866,20 @@ impl Hardware {
+             dirty.into_iter().partition(|&i| self.surfaces[i].captured().is_some());
+         if !others.is_empty() {
+@@ -5460,13 +5889,20 @@ impl Hardware {
              }
              // safe bc the batch that filled the buffer is done, and nothing writes it again b4 this returns
              let data = unsafe { std::slice::from_raw_parts(buffer.mapped, buffer.size as usize) };
@@ -2964,7 +3017,7 @@ index 617c3c5..94905f6 100644
          self.begin()?;
          self.end_rendering();
  
-@@ -5539,16 +5952,19 @@ impl Hardware {
+@@ -5539,16 +5975,19 @@ impl Hardware {
  
          self.submit()?;
          self.wait()?;
@@ -2985,7 +3038,7 @@ index 617c3c5..94905f6 100644
              match factor(&self.surfaces[i]) {
                  1 => self.store(memory, i, data),
                  n => {
-@@ -5558,6 +5974,10 @@ impl Hardware {
+@@ -5558,6 +5997,10 @@ impl Hardware {
                  }
              }
          }
@@ -2996,7 +3049,7 @@ index 617c3c5..94905f6 100644
          Ok(())
      }
  
-@@ -5743,6 +6163,7 @@ impl Drop for Hardware {
+@@ -5743,6 +6186,7 @@ impl Drop for Hardware {
                  self.device.destroy_shader_module(module, None);
              }
              self.device.destroy_pipeline_layout(self.layout, None);
@@ -3004,7 +3057,7 @@ index 617c3c5..94905f6 100644
              self.device.destroy_descriptor_set_layout(self.set_layout, None);
              self.device.destroy_fence(self.fence, None);
              for frame in self.free.iter().chain(&self.in_flight) {
-@@ -5854,11 +6275,52 @@ fn renders_on(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
+@@ -5854,11 +6298,52 @@ fn renders_on(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
              instance.enumerate_device_extension_properties(device).unwrap_or_default(),
          )
      };
@@ -3062,7 +3115,7 @@ index 617c3c5..94905f6 100644
  }
  
  /// the format a GPU draws depth buffers into, DEPTH_FORMAT (the console's 24 bits) or where it can't, FLOAT_DEPTH_FORMAT
-@@ -5896,7 +6358,24 @@ pub(crate) fn render_device(
+@@ -5896,7 +6381,24 @@ pub(crate) fn render_device(
  ) -> Result<SharedDevice, String> {
      let priorities = [1.0];
      let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
@@ -3088,7 +3141,7 @@ index 617c3c5..94905f6 100644
      extensions.extend_from_slice(extra);
      extensions.extend(crate::instance::portability_subset(instance, physical).map(std::ffi::CStr::as_ptr));
      // safe bc the physical device came from this instance
-@@ -5929,8 +6408,15 @@ pub(crate) fn render_device(
+@@ -5929,8 +6431,15 @@ pub(crate) fn render_device(
      let mut info = vk::DeviceCreateInfo::default()
          .queue_create_infos(&queues)
          .enabled_extension_names(&extensions)
@@ -3106,7 +3159,7 @@ index 617c3c5..94905f6 100644
      if dynamic.blend {
          info = info.push_next(&mut blend_state);
      }
-@@ -5939,10 +6425,11 @@ pub(crate) fn render_device(
+@@ -5939,10 +6448,11 @@ pub(crate) fn render_device(
      }
      // safe bc the caller checked the device has all of this
      let device = unsafe { instance.create_device(physical, &info, None) }.map_err(vk_error("create a device"))?;
@@ -3119,7 +3172,7 @@ index 617c3c5..94905f6 100644
  }
  
  /// which of the blend state the device lets draws set as they go, none w/ ZAKURO_STATIC_BLEND set, to compare the two
-@@ -6015,7 +6502,7 @@ fn pick(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32), String> {
+@@ -6015,7 +6525,7 @@ fn pick(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32), String> {
          }
      }
      best.map(|(_, device, family)| (device, family))
