@@ -127,7 +127,7 @@ Zakuro's own layout options, and:
 | Brightness | 70% to 200% | 100% | The whole picture brighter or darker, right away. Above 100% the brightest parts can turn plain white. |
 | Gamma | 0.8 to 2.2 | 1.0 | Above 1.0 brightens the dark and middle parts while white stays white: the better choice for a game that looks dark. |
 | Speaker bass cut | Off / On | Off | The game cuts everything under about 250 Hz from its music (a high-pass filter on the music, for the 3DS's tiny speakers), so it sounds thin. Off keeps the bass, like headphones; On is exactly what the console's speakers play. Right away. |
-| V-Sync | On / Off | On | On: no tearing. Off: each picture is shown the moment it's done, which can tear but reacts a little sooner. Right away. |
+| V-Sync | On / Off | On | On: no tearing. Off: each picture is shown the moment it's done, which can tear but reacts a little sooner. **If the FPS drops suddenly at certain moments, try Off** ([#11](https://github.com/meandmydawgcoco-collab/sticker-star-pc/issues/11)). Right away. |
 
 These three are in every version of the game, the USA one too, and in Zakuro's settings window (Graphics and Sound).
 They're kept with the other settings in `sticker-star-settings.toml`.
