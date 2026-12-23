@@ -34,7 +34,7 @@ remap="--remap-path-prefix=$home=~ --remap-path-prefix=${home//\//\\}=~ --remap-
 (
     cd "$zakuro"
     export RUSTFLAGS="$remap -C link-arg=-Wl,-z,max-page-size=16384"
-    cargo ndk --target "$abi" --platform "$min_sdk" --output-dir "$work/package/lib" build --release --package zakuro-android
+    STICKER_STAR_VERSION="$(tr -d '\r\n' < "$repo/VERSION")" cargo ndk --target "$abi" --platform "$min_sdk" --output-dir "$work/package/lib" build --release --package zakuro-android
 )
 strip="$(exe "$(ls -d "$(path "$ANDROID_NDK_HOME")"/toolchains/llvm/prebuilt/*/bin | head -1)/llvm-strip")"
 "$strip" --strip-unneeded "$work/package/lib/$abi/"*.so

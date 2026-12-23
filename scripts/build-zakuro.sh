@@ -39,5 +39,6 @@ fi
 [ "$source_only" = no ] || exit 0
 
 echo "Building (the first time takes several minutes)..."
-cargo build --release -p zakuro "$@"
+# shown in the log, the window's title and the menu
+STICKER_STAR_VERSION="$(tr -d '\r\n' < "$repo/VERSION")" cargo build --release -p zakuro "$@"
 echo "Done: $zakuro/target/release/zakuro"

@@ -48,6 +48,8 @@ try {
     }
 
     Write-Host 'Building (the first time takes several minutes)...'
+    # shown in the log, the window's title and the menu
+    $env:STICKER_STAR_VERSION = (Get-Content (Join-Path $repo 'VERSION') -Raw).Trim()
     cargo build --release -p zakuro
     if ($LASTEXITCODE -ne 0) { exit 1 }
 } finally {
