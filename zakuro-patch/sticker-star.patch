@@ -3573,10 +3573,10 @@ index d03c9ab..b2bb90e 100644
  # the Switch's Pro Controller read from its own reports, opened shared w/ the system, which puts it in a mode gilrs reads wrong
 diff --git a/crates/zakuro/src/album.rs b/crates/zakuro/src/album.rs
 new file mode 100644
-index 0000000..9a7859a
+index 0000000..1233f40
 --- /dev/null
 +++ b/crates/zakuro/src/album.rs
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,260 @@
 +//! Sticker Star's album in the remaster's small screen while exploring: when it shows, and its tabs on the triggers.
 +//! what the game's doing with it is read off its two screens
 +
@@ -3594,6 +3594,8 @@ index 0000000..9a7859a
 +/// where a finger goes down for a tab, and for how many frames
 +const TAB_ROW: u16 = 220;
 +const TAP: u8 = 5;
++/// how long the small screen stays away after Y, for the description to come up and be seen
++const DESCRIBING: Duration = Duration::from_millis(700);
 +/// how long the album takes to close, when it's still seen open
 +const CLOSING: Duration = Duration::from_millis(700);
 +
@@ -3654,6 +3656,9 @@ index 0000000..9a7859a
 +    /// a tab being tapped, and the frames left of it
 +    tap: Option<(u16, u8)>,
 +    trigger_held: bool,
++    /// Y was just pressed in the open album: its description's on its way
++    describing: Option<Instant>,
++    describe_held: bool,
 +}
 +
 +impl Album {
@@ -3668,7 +3673,7 @@ index 0000000..9a7859a
 +            return view;
 +        }
 +        let hidden = remaster.value("album_peek") == 1 && !self.shown();
-+        if self.described || (hidden && remaster.facts.battle == 0) {
++        if self.described || self.describing.is_some_and(|since| since.elapsed() < DESCRIBING) || (hidden && remaster.facts.battle == 0) {
 +            return smart_layout::top_alone();
 +        }
 +        smart_layout::corner(top_width, remaster.value("corner_place"), remaster.value("corner_size"))
@@ -3690,6 +3695,11 @@ index 0000000..9a7859a
 +        }
 +    }
 +
++    /// has Y just asked for a sticker's description, which the small screen would cover while it opens
++    pub fn makes_way(&self) -> bool {
++        self.describing.is_some_and(|since| since.elapsed() < Duration::from_millis(100))
++    }
++
 +    /// a frame's buttons while exploring: SELECT or a short START (peek) shows and hides it, the album's own buttons
 +    /// keep it, B and X that close the game's album take it along, and the triggers go from tab to tab
 +    pub fn buttons(&mut self, input: &mut InputState, peek: bool, stay: Duration) {
@@ -3705,6 +3715,13 @@ index 0000000..9a7859a
 +            self.show(stay);
 +        }
 +        self.peek_held = peek;
++        let describe = input.buttons.contains(PadState::Y);
++        if describe && !self.describe_held && self.open && !self.described {
++            self.describing = Some(Instant::now());
++        } else if input.buttons.intersects(PadState::B | PadState::X) {
++            self.describing = None;
++        }
++        self.describe_held = describe;
 +
 +        let (left, right) = (input.buttons.contains(PadState::ZL), input.buttons.contains(PadState::ZR));
 +        if self.open && !self.described && self.tap.is_none() && !self.trigger_held && left != right {
@@ -3786,6 +3803,24 @@ index 0000000..9a7859a
 +        assert!(!album.shown());
 +        album.look(&bottom(4, 1), plain, STAY);
 +        assert!(!album.shown(), "still sliding shut");
++    }
++
++    #[test]
++    fn it_makes_way_as_y_is_pressed() {
++        let mut album = Album::default();
++        let press = |buttons| InputState { buttons, ..InputState::default() };
++        album.buttons(&mut press(PadState::Y), false, STAY);
++        assert!(!album.makes_way(), "Y does something else w/o the album");
++        album.buttons(&mut press(PadState::empty()), false, STAY);
++        album.look(&bottom(4, 1), plain, STAY);
++        album.buttons(&mut press(PadState::Y), false, STAY);
++        assert!(album.makes_way());
++        // Y again closes the description, nothing's on its way then
++        album.describing = None;
++        album.buttons(&mut press(PadState::empty()), false, STAY);
++        album.look(&bottom(4, 1), described, STAY);
++        album.buttons(&mut press(PadState::Y), false, STAY);
++        assert!(!album.makes_way());
 +    }
 +
 +    #[test]
@@ -13251,7 +13286,7 @@ index c35a919..968a3c7 100644
          self.state.handle_platform_output(window, output.platform_output);
          let pixels_per_point = output.pixels_per_point;
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..65dc5fb 100644
+index 301e984..b322244 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -1,8 +1,12 @@
@@ -13614,7 +13649,7 @@ index 301e984..65dc5fb 100644
  }
  
  /// how long ago a state was saved, like a person would say it
-@@ -319,17 +569,459 @@ fn paint_test_pattern(config: Config) -> System {
+@@ -319,17 +569,462 @@ fn paint_test_pattern(config: Config) -> System {
      system
  }
  
@@ -13715,6 +13750,9 @@ index 301e984..65dc5fb 100644
 +        if let Some(remaster) = remaster.as_ref().filter(|remaster| smart_on && remaster.facts.battle == 0) {
 +            let peek = input.buttons.intersects(zakuro_core::services::hid::PadState::SELECT | zakuro_core::services::hid::PadState::START);
 +            album.buttons(&mut input, peek, album_stay(Some(remaster)));
++            if album.makes_way() && smart.shown.is_some_and(|view| view.name == smart_layout::CORNER_NAME) {
++                println!("frame {ran}: smart layout: {}, for a description", smart.at_once(smart_layout::top_alone()).name);
++            }
 +            let world_map = remaster.facts.music.contains("WORLDMAP");
 +            if remaster.value("dpad_walk") == 1 && (world_map || !album.shown()) {
 +                dpad_walk(&mut input, world_map);
@@ -14075,7 +14113,7 @@ index 301e984..65dc5fb 100644
      let elapsed = start.elapsed();
      println!("{outcome:?} after {ran} frames in {elapsed:.2?}");
      println!(
-@@ -345,6 +1037,44 @@ fn run_headless(system: &mut System, frames: u64) {
+@@ -345,6 +1040,44 @@ fn run_headless(system: &mut System, frames: u64) {
      }
  }
  
@@ -14120,7 +14158,7 @@ index 301e984..65dc5fb 100644
  /// a game being played
  struct Running {
      system: System,
-@@ -388,12 +1118,79 @@ impl Running {
+@@ -388,12 +1121,79 @@ impl Running {
      }
  }
  
@@ -14200,7 +14238,7 @@ index 301e984..65dc5fb 100644
      linked: Option<Linked>,
      /// what the program built on Zakuro shows over the game, and the line it keeps in the corner now
      overlay: Option<Box<dyn GameOverlay>>,
-@@ -425,6 +1222,25 @@ struct App {
+@@ -425,6 +1225,25 @@ struct App {
      top_shape: settings::TopShape,
      /// the left button is down, and where the pointer is, in window pixels
      mouse_down: bool,
@@ -14226,7 +14264,7 @@ index 301e984..65dc5fb 100644
      /// where the pointer was when the right button went down, it tilts the console while held
      tilting_from: Option<(f32, f32)>,
      cursor: (f32, f32),
-@@ -467,6 +1283,34 @@ struct App {
+@@ -467,6 +1286,34 @@ struct App {
      wireless_reboot: Option<[u8; 16]>,
      /// the window was maximized when it went full screen, leaving full screen brings that back
      maximized_before_full_screen: bool,
@@ -14261,7 +14299,7 @@ index 301e984..65dc5fb 100644
      /// the layout or the scale changed while the window was full screen, which kept its size,
      /// so leaving full screen fits the window to them
      resize_after_full_screen: bool,
-@@ -516,17 +1360,56 @@ fn skips_showing(playing: bool, behind: bool, waits: bool, skipped: u32) -> bool
+@@ -516,17 +1363,56 @@ fn skips_showing(playing: bool, behind: bool, waits: bool, skipped: u32) -> bool
  }
  
  /// what the player is told when the 3D can't be drawn on the GPU
@@ -14319,7 +14357,7 @@ index 301e984..65dc5fb 100644
          let mut attributes = Window::default_attributes().with_title("Zakuro").with_inner_size(size);
          if let Some((x, y)) = self.options.at {
              attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
-@@ -547,11 +1430,13 @@ impl ApplicationHandler for App {
+@@ -547,11 +1433,13 @@ impl ApplicationHandler for App {
          match backend {
              Ok((window, mut backend)) => {
                  log::info!("presenting with the {} backend", backend.name());
@@ -14334,7 +14372,7 @@ index 301e984..65dc5fb 100644
                  self.gui = Some(Gui::new(&window));
                  self.window = Some(window);
                  self.backend = Some(backend);
-@@ -568,7 +1453,35 @@ impl ApplicationHandler for App {
+@@ -568,7 +1456,35 @@ impl ApplicationHandler for App {
          }
      }
  
@@ -14370,7 +14408,7 @@ index 301e984..65dc5fb 100644
          // Tab is fast forward while a game runs, not a key for moving the UI's focus around
          let (tab, repeat) = match &event {
              WindowEvent::KeyboardInput { event, .. } => (event.physical_key == PhysicalKey::Code(KeyCode::Tab), event.repeat),
-@@ -601,6 +1514,9 @@ impl ApplicationHandler for App {
+@@ -601,6 +1517,9 @@ impl ApplicationHandler for App {
              WindowEvent::MouseInput { state, button, .. } => {
                  if button == MouseButton::Left {
                      self.mouse_down = state == ElementState::Pressed && !self.pointer_taken(consumed);
@@ -14380,7 +14418,7 @@ index 301e984..65dc5fb 100644
                      self.touch();
                  }
                  if button == MouseButton::Right {
-@@ -620,57 +1536,430 @@ impl ApplicationHandler for App {
+@@ -620,56 +1539,429 @@ impl ApplicationHandler for App {
      }
  
      fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
@@ -14456,7 +14494,7 @@ index 301e984..65dc5fb 100644
 +                // it depends on how the phone's held
 +                backend.set_layout(screens);
 +            }
-+        }
+         }
 +        let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
 +        let touched = self.touch_shown();
 +        self.pad_panel.touch = touched;
@@ -14469,7 +14507,7 @@ index 301e984..65dc5fb 100644
 +                self.fingers.retain(|(_, finger)| *finger != Finger::Pad);
 +            }
 +            return;
-         }
++        }
 +        let (top, bottom) = layout(size.width, size.height, screens, self.shown_orientation().screen_orientation(), self.shown_top_width(), self.active.integer_scale);
 +        let map = self.remaster.as_ref().is_some_and(|remaster| remaster.profile.remaster.iter().any(|choice| choice.key == "minimap"));
 +        self.menus.minimap_edge = top.filter(|_| !upright).map(|top| (top.x + top.width) / width);
@@ -14487,7 +14525,6 @@ index 301e984..65dc5fb 100644
 -            if let Err(error) = self.play(Path::new(&rom)) {
 -                eprintln!("zakuro: {error}");
 -                std::process::exit(1);
--            }
 +    /// is the window a phone's held upright, w/ the touch controls under the screens
 +    fn upright(&self) -> bool {
 +        let upright = self.window.as_ref().is_some_and(|window| window.inner_size().height > window.inner_size().width);
@@ -14847,11 +14884,10 @@ index 301e984..65dc5fb 100644
 +            if let Err(error) = self.play(Path::new(&rom)) {
 +                eprintln!("zakuro: {error}");
 +                std::process::exit(1);
-+            }
+             }
              if let (Some(file), Some(game)) = (self.options.state_load.clone(), &mut self.game) {
                  // a state that doesn't load leaves the game booting as usual
-                 match std::fs::read(&file).map_err(|error| error.to_string()).and_then(|bytes| game.system.load_state(&bytes)) {
-@@ -689,6 +1978,9 @@ impl App {
+@@ -689,6 +1981,9 @@ impl App {
      /// starts the game at path in place of any other, w/ what it has of its own in the settings
      fn play(&mut self, path: &Path) -> Result<(), String> {
          // the old game and what it holds on the GPU go first, its sound too, and the overlay's line about it
@@ -14861,7 +14897,7 @@ index 301e984..65dc5fb 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(audio) = &self.audio {
-@@ -701,9 +1993,21 @@ impl App {
+@@ -701,9 +1996,21 @@ impl App {
          let known = self.library.games.iter().find(|game| game.path == path && game.problem.is_none()).map(|game| game.program_id);
          let program_id = known.or_else(|| Some(zakuro_fs::Title::load(path).ok()?.program_id()));
          self.active = self.settings.for_game(program_id);
@@ -14883,7 +14919,7 @@ index 301e984..65dc5fb 100644
          }
          self.apply_layout();
          started
-@@ -724,6 +2028,10 @@ impl App {
+@@ -724,6 +2031,10 @@ impl App {
              config.dlc = dlc.into_iter().map(|dlc| dlc.path).collect();
              config.dlp_child = dlp_child.map(|child| child.path);
          }
@@ -14894,7 +14930,7 @@ index 301e984..65dc5fb 100644
          // a recording starts the clock at a known time, for playing it back
          let record = std::env::var_os("ZAKURO_RECORD").map(PathBuf::from);
          let clock = zakuro_core::memory::config::host_clock();
-@@ -753,6 +2061,8 @@ impl App {
+@@ -753,6 +2064,8 @@ impl App {
              .or_else(|| Some(library::Smdh::parse(system.title.as_ref()?.exefs_file("icon")?)?.name).filter(|name| !name.is_empty()))
              .or_else(|| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
              .unwrap_or_default();
@@ -14903,7 +14939,7 @@ index 301e984..65dc5fb 100644
          let mut game = Running::new(system, path.to_owned(), name);
          game.replay = replay;
          if let Some(record) = record {
-@@ -798,6 +2108,9 @@ impl App {
+@@ -798,6 +2111,9 @@ impl App {
      }
  
      fn back_to_library(&mut self) {
@@ -14913,7 +14949,7 @@ index 301e984..65dc5fb 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(room) = &self.room {
-@@ -810,6 +2123,7 @@ impl App {
+@@ -810,6 +2126,7 @@ impl App {
          self.keyboard.release();
          // what the game had of its own goes w/ it
          self.active = self.settings.clone();
@@ -14921,7 +14957,7 @@ index 301e984..65dc5fb 100644
          self.apply_layout();
      }
  
-@@ -822,6 +2136,7 @@ impl App {
+@@ -822,6 +2139,7 @@ impl App {
          }
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -14929,7 +14965,7 @@ index 301e984..65dc5fb 100644
          self.apply_layout();
      }
  
-@@ -847,6 +2162,45 @@ impl App {
+@@ -847,6 +2165,45 @@ impl App {
              // fast forward while it's held
              self.fast_forward_key = pressed && self.game.is_some();
          }
@@ -14975,7 +15011,7 @@ index 301e984..65dc5fb 100644
          if pressed && !event.repeat {
              match code {
                  KeyCode::Escape if self.game.is_some() => {
-@@ -863,6 +2217,10 @@ impl App {
+@@ -863,6 +2220,10 @@ impl App {
                  KeyCode::F11 => self.toggle_fullscreen(),
                  KeyCode::F5 if self.game.is_some() => self.save_state(),
                  KeyCode::F8 if self.game.is_some() => self.load_state(),
@@ -14986,7 +15022,7 @@ index 301e984..65dc5fb 100644
                  _ => {}
              }
          }
-@@ -882,12 +2240,56 @@ impl App {
+@@ -882,12 +2243,56 @@ impl App {
  
      /// takes in the controllers' buttons, a binding waiting for one takes it, and Home opens and closes the menu over the game
      fn poll_gamepads(&mut self) {
@@ -15043,7 +15079,7 @@ index 301e984..65dc5fb 100644
              } else if button == gilrs::Button::Mode && self.game.is_some() {
                  self.menus.menu_open = !self.menus.menu_open;
                  self.keyboard.release();
-@@ -895,6 +2297,37 @@ impl App {
+@@ -895,6 +2300,37 @@ impl App {
          }
      }
  
@@ -15081,7 +15117,7 @@ index 301e984..65dc5fb 100644
      /// is the pointer busy w/ something other than the game
      fn pointer_taken(&self, consumed: bool) -> bool {
          consumed || self.game.is_none() || self.menus.menu_open || self.gui.as_ref().is_some_and(Gui::wants_pointer)
-@@ -904,7 +2337,10 @@ impl App {
+@@ -904,7 +2340,10 @@ impl App {
      fn touch(&mut self) {
          let Some(window) = &self.window else { return };
          let size = window.inner_size();
@@ -15093,7 +15129,7 @@ index 301e984..65dc5fb 100644
          // w/ the top screen alone there's nothing to touch
          let Some(bottom) = bottom else {
              self.keyboard.touch(None);
-@@ -915,12 +2351,16 @@ impl App {
+@@ -915,12 +2354,16 @@ impl App {
          let inside = x >= 0.0 && y >= 0.0 && x < bottom.width && y < bottom.height;
          self.keyboard.touch((self.mouse_down && inside).then(|| {
              let (u, v) = (x / bottom.width, y / bottom.height);
@@ -15111,7 +15147,7 @@ index 301e984..65dc5fb 100644
              (((u * 320.0) as u16).min(319), ((v * 240.0) as u16).min(239))
          }));
      }
-@@ -960,6 +2400,7 @@ impl App {
+@@ -960,6 +2403,7 @@ impl App {
      }
  
      fn apply_volume(&self) {
@@ -15119,7 +15155,7 @@ index 301e984..65dc5fb 100644
          if let Some(audio) = &self.audio {
              audio.set_volume(if self.settings.mute { 0.0 } else { self.settings.volume });
          }
-@@ -969,6 +2410,7 @@ impl App {
+@@ -969,6 +2413,7 @@ impl App {
      fn apply_settings(&mut self) {
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -15127,7 +15163,7 @@ index 301e984..65dc5fb 100644
          if let Some(game) = &mut self.game {
              if game.system.gpu.interpolates() != self.active.frame_interpolation {
                  let on = game.system.set_interpolation(self.active.frame_interpolation);
-@@ -1036,12 +2478,25 @@ impl App {
+@@ -1036,12 +2481,25 @@ impl App {
          }
      }
  
@@ -15153,7 +15189,7 @@ index 301e984..65dc5fb 100644
          }
          let scale = if self.options.scale.is_none() { self.active.scale.max(1) } else { self.scale };
          if scale != self.scale || self.active.layout != self.layout || self.active.orientation != self.orientation || self.active.top_shape != self.top_shape {
-@@ -1049,8 +2504,9 @@ impl App {
+@@ -1049,8 +2507,9 @@ impl App {
              self.layout = self.active.layout;
              self.orientation = self.active.orientation;
              self.top_shape = self.active.top_shape;
@@ -15164,7 +15200,7 @@ index 301e984..65dc5fb 100644
                  backend.set_orientation(self.orientation.screen_orientation());
              }
              // a full screen or maximized window keeps its size, resizing it would take it out of that, full screen fits it on leaving
-@@ -1193,6 +2649,12 @@ impl App {
+@@ -1193,6 +2652,12 @@ impl App {
                      let folder = zakuro_core::mods::dir(data_dir, program_id);
                      let made = std::fs::create_dir_all(folder.join("romfs")).and_then(|()| std::fs::create_dir_all(folder.join("textures")));
                      match made {
@@ -15177,7 +15213,7 @@ index 301e984..65dc5fb 100644
                          Ok(()) => show_folder(&folder),
                          Err(error) => self.menus.message = Some(format!("The mods folder can't be made: {error}")),
                      }
-@@ -1205,6 +2667,21 @@ impl App {
+@@ -1205,6 +2670,21 @@ impl App {
                  }
              }
              Action::CancelWaiting => self.waiting.clear(),
@@ -15199,7 +15235,7 @@ index 301e984..65dc5fb 100644
              Action::ChooseFolder => {
                  if let Some(folder) = rfd::FileDialog::new().set_title("Where your games are").pick_folder() {
                      self.settings.games = Some(folder.clone());
-@@ -1227,6 +2704,7 @@ impl App {
+@@ -1227,6 +2707,7 @@ impl App {
                  }
                  self.dlp_own = None;
              }
@@ -15207,7 +15243,7 @@ index 301e984..65dc5fb 100644
              Action::ChooseCameraPicture => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the cameras")
-@@ -1238,6 +2716,7 @@ impl App {
+@@ -1238,6 +2719,7 @@ impl App {
                      self.apply_settings();
                  }
              }
@@ -15215,7 +15251,7 @@ index 301e984..65dc5fb 100644
              Action::ChooseBackground => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the library")
-@@ -1321,6 +2800,10 @@ impl App {
+@@ -1321,6 +2803,10 @@ impl App {
                      }
                  }
              }
@@ -15226,7 +15262,7 @@ index 301e984..65dc5fb 100644
              Action::Quit => event_loop.exit(),
              Action::Settings => self.apply_settings(),
              Action::Keyboard(text, button) => {
-@@ -1341,8 +2824,13 @@ impl App {
+@@ -1341,8 +2827,13 @@ impl App {
              self.next_frame = now;
          }
          self.library.poll();
@@ -15240,7 +15276,7 @@ index 301e984..65dc5fb 100644
          // a room that went away takes the game's local wireless w/ it
          if self.room.as_ref().is_some_and(|room| !room.open()) {
              self.leave_room();
-@@ -1352,12 +2840,39 @@ impl App {
+@@ -1352,12 +2843,39 @@ impl App {
  
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
@@ -15284,7 +15320,7 @@ index 301e984..65dc5fb 100644
          if fast {
              // the output waits out fast forward instead of running dry
              if let Some(audio) = &self.audio {
-@@ -1384,8 +2899,12 @@ impl App {
+@@ -1384,8 +2902,12 @@ impl App {
          }
  
          self.next_frame += FRAME_TIME;
@@ -15298,7 +15334,7 @@ index 301e984..65dc5fb 100644
                  // n frames in one frame's time, never more than a frame behind
                  Some(times) => (self.next_frame - FRAME_TIME + FRAME_TIME / times).max(Instant::now() - FRAME_TIME),
                  // nothing to wait for
-@@ -1424,7 +2943,13 @@ impl App {
+@@ -1424,7 +2946,13 @@ impl App {
              }
              if let Some(window) = &self.window {
                  let title = match &self.game {
@@ -15313,7 +15349,7 @@ index 301e984..65dc5fb 100644
                      None => "Zakuro".to_owned(),
                  };
                  window.set_title(&title);
-@@ -1443,19 +2968,168 @@ impl App {
+@@ -1443,19 +2971,171 @@ impl App {
  
      /// runs one frame of the game
      fn emulate(&mut self) {
@@ -15398,6 +15434,9 @@ index 301e984..65dc5fb 100644
 +        let exploring = self.remaster.as_ref().is_some_and(|remaster| remaster.facts.battle == 0);
 +        if exploring {
 +            self.album.buttons(&mut input, peek, album_stay(self.remaster.as_ref()));
++            if self.album.makes_way() && self.smart.shown.is_some_and(|view| view.name == smart_layout::CORNER_NAME) {
++                self.smart_next = Some(self.smart.at_once(smart_layout::top_alone()));
++            }
 +        }
 +        // the d-pad as the left stick, but not while it's the album's
 +        if self.remaster.as_ref().is_some_and(|remaster| remaster.value("dpad_walk") == 1 && remaster.facts.battle == 0) {
@@ -15484,7 +15523,7 @@ index 301e984..65dc5fb 100644
          // the overlay reads the game the program was built on, not another one its library opened
          let ours = self.linked.as_ref().is_none_or(|linked| game.system.title.as_ref().is_some_and(|title| title.program_id() == linked.program_id()));
          if let Some(overlay) = self.overlay.as_mut().filter(|_| ours) {
-@@ -1611,6 +3285,11 @@ impl App {
+@@ -1611,6 +3291,11 @@ impl App {
      fn save_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -15496,7 +15535,7 @@ index 301e984..65dc5fb 100644
          let Some(game) = &mut self.game else { return };
          let started = Instant::now();
          let saved = game.system.save_state().and_then(|bytes| {
-@@ -1622,6 +3301,8 @@ impl App {
+@@ -1622,6 +3307,8 @@ impl App {
          });
          match saved {
              Ok(()) => {
@@ -15505,7 +15544,7 @@ index 301e984..65dc5fb 100644
                  log::info!("saved the state to {} in {:?}", path.display(), started.elapsed());
                  self.menus.toast = Some((format!("Saved to slot {slot}"), Instant::now()));
              }
-@@ -1635,17 +3316,25 @@ impl App {
+@@ -1635,17 +3322,25 @@ impl App {
      fn load_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -15533,7 +15572,7 @@ index 301e984..65dc5fb 100644
                  self.menus.menu_open = false;
                  // the overlay's line was about the memory b4, the next frame gives the one about the state
                  self.overlay_corner = None;
-@@ -1658,6 +3347,859 @@ impl App {
+@@ -1658,6 +3353,859 @@ impl App {
          self.next_frame = Instant::now();
      }
  
@@ -16393,7 +16432,7 @@ index 301e984..65dc5fb 100644
      /// the file of the running game's cheats
      fn cheats_path(&self) -> Option<PathBuf> {
          let program_id = self.game.as_ref()?.system.title.as_ref()?.program_id();
-@@ -1683,6 +4225,7 @@ impl App {
+@@ -1683,6 +4231,7 @@ impl App {
              .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
              .map(ago);
          let program_id = self.program_id();
@@ -16401,7 +16440,7 @@ index 301e984..65dc5fb 100644
          let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
          let show_fps = self.settings.show_fps;
          let game = self.game.as_ref().map(|game| (game.name.clone(), game.fps, game.system.recompiled.is_some()));
-@@ -1701,6 +4244,8 @@ impl App {
+@@ -1701,6 +4250,8 @@ impl App {
              game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
          });
          let corner = self.overlay_corner.clone().filter(|_| game.is_some());
@@ -16410,7 +16449,7 @@ index 301e984..65dc5fb 100644
          let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);
          let mut actions = Vec::new();
          let overlay = gui.frame(window, |ui| {
-@@ -1711,7 +4256,11 @@ impl App {
+@@ -1711,7 +4262,11 @@ impl App {
                          menus::corner(ui.ctx(), text);
                      }
                  }
@@ -16423,7 +16462,7 @@ index 301e984..65dc5fb 100644
              }
              let own = program_id.is_some_and(|id| settings.has_own(id));
              actions.extend(menus.settings(ui.ctx(), settings, own));
-@@ -1725,6 +4274,12 @@ impl App {
+@@ -1725,6 +4280,12 @@ impl App {
              if let Some(request) = &keyboard {
                  actions.extend(menus.keyboard(ui.ctx(), request));
              }
@@ -16436,7 +16475,7 @@ index 301e984..65dc5fb 100644
              actions.extend(menus.compiler_offer(ui.ctx()));
              menus.message(ui.ctx());
          });
-@@ -1833,6 +4388,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
+@@ -1833,6 +4394,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
  /// keeps the renderer kind referenced even when a backend feature is off
  const _: RendererKind = RendererKind::Software;
  
@@ -16448,7 +16487,7 @@ index 301e984..65dc5fb 100644
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -1848,3 +4408,40 @@ mod tests {
+@@ -1848,3 +4414,40 @@ mod tests {
          assert!(!skips_showing(false, true, true, 0), "paused");
      }
  }
@@ -16502,7 +16541,7 @@ index 8a5163d..8bd1675 100644
      zakuro::run(None);
  }
 diff --git a/crates/zakuro/src/menus.rs b/crates/zakuro/src/menus.rs
-index d3478f8..4ff1cd4 100644
+index d3478f8..34aeb7a 100644
 --- a/crates/zakuro/src/menus.rs
 +++ b/crates/zakuro/src/menus.rs
 @@ -50,6 +50,8 @@ pub enum Action {
@@ -16680,7 +16719,18 @@ index d3478f8..4ff1cd4 100644
      /// what goes over a running game, the menu when it's open and the frame rate when asked for
      #[allow(clippy::too_many_arguments)]
      pub fn game(
-@@ -414,6 +547,90 @@ impl Menus {
+@@ -404,16 +537,96 @@ impl Menus {
+                 egui::Area::new(egui::Id::new("toast"))
+                     .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 8.0))
+                     .interactable(false)
+-                    .show(&ctx, |ui| {
+-                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+-                            ui.label(text);
+-                        });
+-                    });
++                    .show(&ctx, |ui| one_line(ui, text));
+                 ctx.request_repaint();
+             } else {
                  self.toast = None;
              }
          }
@@ -16771,7 +16821,7 @@ index d3478f8..4ff1cd4 100644
          if fast {
              egui::Area::new(egui::Id::new("fast forward"))
                  .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-8.0, 8.0))
-@@ -436,6 +653,8 @@ impl Menus {
+@@ -436,6 +649,8 @@ impl Menus {
              return actions;
          }
          egui::Window::new("Paused")
@@ -16780,7 +16830,7 @@ index d3478f8..4ff1cd4 100644
              .collapsible(false)
              .resizable(false)
              .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-@@ -444,61 +663,83 @@ impl Menus {
+@@ -444,61 +659,83 @@ impl Menus {
                  ui.label(RichText::new(if recompiled { "running its recompiled code" } else { "interpreted" }).weak());
                  ui.add_space(6.0);
                  let wide = |ui: &mut egui::Ui, text: &str| ui.add_sized([200.0, 28.0], egui::Button::new(text)).clicked();
@@ -16918,7 +16968,7 @@ index d3478f8..4ff1cd4 100644
                  for job in jobs.iter().filter(|job| !job.stage().finished()) {
                      ui.separator();
                      ui.label(&job.name);
-@@ -724,12 +965,28 @@ impl Menus {
+@@ -724,12 +961,28 @@ impl Menus {
                  });
                  let interpolates = settings.hardware_rasterizer && settings.renderer == Renderer::Vulkan;
                  ui.add_enabled_ui(interpolates, |ui| interpolation(ui, &mut settings.frame_interpolation));
@@ -16947,7 +16997,7 @@ index d3478f8..4ff1cd4 100644
                  stereo_3d(ui, &mut settings.stereo);
                  let stereo = settings.stereo != Stereo3d::Off;
                  ui.add_enabled_ui(stereo, |ui| depth_3d(ui, &mut settings.depth_3d));
-@@ -777,6 +1034,8 @@ impl Menus {
+@@ -777,6 +1030,8 @@ impl Menus {
                  ui.heading("Sound");
                  ui.add(egui::Slider::new(&mut settings.volume, 0.0..=1.0).text("Volume").show_value(false));
                  ui.checkbox(&mut settings.mute, "Mute");
@@ -16956,7 +17006,7 @@ index d3478f8..4ff1cd4 100644
  
                  ui.separator();
                  ui.heading("Interface");
-@@ -823,6 +1082,23 @@ impl Menus {
+@@ -823,6 +1078,23 @@ impl Menus {
                  }
                  ui.label(RichText::new("Drag with the right mouse button to tilt the console, for games that use the motion sensors.").weak());
  
@@ -16980,7 +17030,29 @@ index d3478f8..4ff1cd4 100644
                  ui.separator();
                  ui.heading("Controller");
                  egui::Grid::new("controller").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
-@@ -1246,6 +1522,76 @@ mod tests {
+@@ -1128,11 +1400,16 @@ pub fn corner(ctx: &egui::Context, text: &str) {
+     egui::Area::new(egui::Id::new("overlay corner"))
+         .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-8.0, -8.0))
+         .interactable(false)
+-        .show(ctx, |ui| {
+-            egui::Frame::popup(ui.style()).show(ui, |ui| {
+-                ui.label(text);
+-            });
+-        });
++        .show(ctx, |ui| one_line(ui, text));
++}
++
++/// a message over the game in a box as wide as its words, wrapped only where the window ends. an area left to itself
++/// keeps the width of what it said b4, so a long message after a short one stood in a narrow column
++fn one_line(ui: &mut egui::Ui, text: &str) -> egui::Rect {
++    let most = (ui.ctx().content_rect().width() - 48.0).max(120.0);
++    let frame = egui::Frame::popup(ui.style());
++    let galley = ui.painter().layout(text.to_owned(), egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color(), most);
++    frame.show(ui, |ui| ui.add(egui::Label::new(galley).extend())).response.rect
+ }
+ 
+ /// the games that aren't recompiling or waiting to, each once, the same game being in the folder twice as a .3ds and a .cci say
+@@ -1246,6 +1523,100 @@ mod tests {
          }
      }
  
@@ -17023,6 +17095,30 @@ index d3478f8..4ff1cd4 100644
 +        }
 +    }
 +
++    /// a long message after a short one is one line high too, and one too long for the window wraps inside it
++    #[test]
++    fn messages_are_as_wide_as_their_words() {
++        let ctx = egui::Context::default();
++        let mut say = |text: &str| {
++            let mut rect = egui::Rect::NOTHING;
++            for _ in 0..3 {
++                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1280.0, 540.0))), ..Default::default() };
++                let _ = ctx.run_ui(input, |ui| {
++                    let area = egui::Area::new(egui::Id::new("toast")).anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 8.0)).interactable(false);
++                    rect = area.show(ui.ctx(), |ui| one_line(ui, text)).inner;
++                });
++            }
++            rect
++        };
++        let short = say("60 fps");
++        let long = say("The mini map is off: right stick up turns it on");
++        assert_eq!(long.height(), short.height());
++        assert!(long.width() > short.width() * 3.0, "{short:?} {long:?}");
++        assert!((long.center().x - 640.0).abs() < 2.0, "{long:?}");
++        let endless = say(&"words ".repeat(100));
++        assert!(endless.height() > short.height() * 1.5 && endless.left() >= 0.0 && endless.right() <= 1280.0, "{endless:?}");
++    }
++
 +    /// the slot changes w/ a controller, which can then go on to what's under it
 +    #[test]
 +    fn a_controller_gets_past_the_slot() {
@@ -17057,7 +17153,7 @@ index d3478f8..4ff1cd4 100644
      /// a game's settings only go in the file while it has some of its own, and fit a short screen like the general ones do
      #[test]
      fn a_games_settings_fit_a_short_screen() {
-@@ -1303,3 +1649,516 @@ mod tests {
+@@ -1303,3 +1674,516 @@ mod tests {
          assert_eq!(key_name(KeyCode::Enter), "Enter");
      }
  }
@@ -20653,10 +20749,10 @@ index 5f8d429..a621a35 100644
 +pub const HDR_WHITE: std::ops::RangeInclusive<i32> = 80..=1000;
 diff --git a/crates/zakuro/src/smart_layout.rs b/crates/zakuro/src/smart_layout.rs
 new file mode 100644
-index 0000000..449a3ee
+index 0000000..7025f8e
 --- /dev/null
 +++ b/crates/zakuro/src/smart_layout.rs
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,275 @@
 +//! the smart layout, the screens arranged by what the game shows: its subtitles over the top screen when the bottom one
 +//! is black but for them, the bottom screen small in a corner while walking around, the top one alone in battles
 +//! (their bottom screen's a backdrop), both screens for menus, and both turned
@@ -20833,6 +20929,13 @@ index 0000000..449a3ee
 +}
 +
 +impl Smart {
++    /// shows a view right away, w/o seeing it twice
++    pub fn at_once(&mut self, view: View) -> View {
++        self.shown = Some(view);
++        self.waiting = None;
++        view
++    }
++
 +    /// takes in what decide says now, giving the view to show when it changed
 +    pub fn update(&mut self, view: View) -> Option<View> {
 +        match self.shown {
