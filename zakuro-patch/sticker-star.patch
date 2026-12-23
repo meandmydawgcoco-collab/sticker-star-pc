@@ -3351,10 +3351,10 @@ index 01dc563..366cda6 100644
  }
 diff --git a/crates/zakuro-gpu/src/widescreen.rs b/crates/zakuro-gpu/src/widescreen.rs
 new file mode 100644
-index 0000000..e53d9b0
+index 0000000..8c7f72d
 --- /dev/null
 +++ b/crates/zakuro-gpu/src/widescreen.rs
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,180 @@
 +//! widescreen for games that never had it: the top screen's 3D drawn wider, so a 16:9 top screen shows more of the
 +//! scene instead of stretching it
 +//!
@@ -3363,6 +3363,10 @@ index 0000000..e53d9b0
 +//! is 240/400 the length of its up and down one. scaling that across row by 5:3 over the wider shape draws that much
 +//! more of the scene into the same 400 pixels, which the presenter then shows that much wider. flat 2D projections,
 +//! the HUD's and menus', have the plain last row and are left alone, so they keep their shape
++//!
++//! a perspective's depth and last rows both go by the distance from the camera, so they point the same way. rows of
++//! model matrices next to each other can have the lengths too, by chance, but not that: Sticker Star's shadows, drawn
++//! three times over each other, had one of the three moved, which left a line under them
 +
 +use std::sync::atomic::{AtomicU32, Ordering};
 +
@@ -3432,6 +3436,11 @@ index 0000000..e53d9b0
 +    (x * x + y * y + z * z).sqrt()
 +}
 +
++/// do these two rows, of these lengths, point the same way or the opposite one
++fn parallel(a: Vec4, b: Vec4, lengths: f32) -> bool {
++    (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).abs() > 0.999 * lengths
++}
++
 +/// widens every perspective projection in the uniforms, giving back how many it changed. none while it's off
 +pub fn widen(uniforms: &mut [Vec4; FLOAT_UNIFORMS]) -> usize {
 +    let Some(aspect) = aspect() else { return 0 };
@@ -3443,7 +3452,7 @@ index 0000000..e53d9b0
 +        let rows = [uniforms[i], uniforms[i + 1], uniforms[i + 2], uniforms[i + 3]];
 +        let (a, b, depth, w) = (length(rows[0]), length(rows[1]), length(rows[2]), length(rows[3]));
 +        // a perspective's last row reaches into x, y or z, and its depth row's there too
-+        if w > 1e-4 && depth > 1e-4 && a > 1e-4 && b > 1e-4 {
++        if w > 1e-4 && depth > 1e-4 && a > 1e-4 && b > 1e-4 && parallel(rows[2], rows[3], depth * w) {
 +            let (across, ratio) = if a < b { (i, a / b) } else { (i + 1, b / a) };
 +            if (ratio - expected).abs() < TOLERANCE {
 +                uniforms[across] = uniforms[across].map(|v| v * squeeze);
@@ -3462,6 +3471,9 @@ index 0000000..e53d9b0
 +mod tests {
 +    use super::*;
 +
++    /// the shape is one for the whole program, so the tests that set it take turns
++    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
++
 +    fn with_matrix(at: usize, rows: [Vec4; 4]) -> Box<[Vec4; FLOAT_UNIFORMS]> {
 +        let mut uniforms = Box::new([[0.0; 4]; FLOAT_UNIFORMS]);
 +        uniforms[at..at + 4].copy_from_slice(&rows);
@@ -3476,6 +3488,7 @@ index 0000000..e53d9b0
 +
 +    #[test]
 +    fn a_perspective_is_drawn_wider() {
++        let _turn = TURN.lock().unwrap_or_else(|held| held.into_inner());
 +        set_aspect(16.0 / 9.0);
 +        let mut uniforms = with_matrix(4, perspective());
 +        assert_eq!(widen(&mut uniforms), 1);
@@ -3485,7 +3498,19 @@ index 0000000..e53d9b0
 +    }
 +
 +    #[test]
++    fn a_shadow_sized_like_a_perspective_stays() {
++        let _turn = TURN.lock().unwrap_or_else(|held| held.into_inner());
++        set_aspect(16.0 / 9.0);
++        // Sticker Star's Goomba shadow: its model matrix's 2nd and 3rd rows are 40 and 24.4 long, 0.609 of it
++        let shadow = [[0.0, 40.0, 0.0, 1.1], [19.499092, 0.0, 14.629007, 44.7], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]];
++        let mut uniforms = with_matrix(1, shadow);
++        assert_eq!(widen(&mut uniforms), 0);
++        assert_eq!(uniforms[2], shadow[1]);
++    }
++
++    #[test]
 +    fn the_hud_keeps_its_shape() {
++        let _turn = TURN.lock().unwrap_or_else(|held| held.into_inner());
 +        set_aspect(16.0 / 9.0);
 +        // 400 by 240 flat, its last row plain
 +        let ortho = [[0.0, 2.0 / 240.0, 0.0, -1.0], [-2.0 / 400.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
@@ -3496,6 +3521,7 @@ index 0000000..e53d9b0
 +
 +    #[test]
 +    fn the_consoles_own_shape_changes_nothing() {
++        let _turn = TURN.lock().unwrap_or_else(|held| held.into_inner());
 +        set_aspect(400.0 / 240.0);
 +        let mut uniforms = with_matrix(0, perspective());
 +        assert_eq!(widen(&mut uniforms), 0);
@@ -13225,7 +13251,7 @@ index c35a919..968a3c7 100644
          self.state.handle_platform_output(window, output.platform_output);
          let pixels_per_point = output.pixels_per_point;
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..7134867 100644
+index 301e984..65dc5fb 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -1,8 +1,12 @@
@@ -13588,7 +13614,7 @@ index 301e984..7134867 100644
  }
  
  /// how long ago a state was saved, like a person would say it
-@@ -319,17 +569,454 @@ fn paint_test_pattern(config: Config) -> System {
+@@ -319,17 +569,459 @@ fn paint_test_pattern(config: Config) -> System {
      system
  }
  
@@ -14029,6 +14055,11 @@ index 301e984..7134867 100644
 +            for (screen, name) in [(zakuro_common::Screen::Top, "top"), (zakuro_common::Screen::Bottom, "bottom")] {
 +                let pixels = system.read_screen(screen);
 +                let path = dir.join(format!("{ran:06}_{name}.png"));
++                // ZAKURO_DUMP_FULL=1 also writes them at the size the 3D is drawn at
++                if std::env::var_os("ZAKURO_DUMP_FULL").is_some() {
++                    let full = system.read_screen_scaled(screen);
++                    let _ = image::save_buffer(dir.join(format!("{ran:06}_{name}_full.png")), &full.0, full.1, full.2, image::ExtendedColorType::Rgba8);
++                }
 +                if let Err(error) = image::save_buffer(&path, &pixels, screen.width(), screen.height(), image::ExtendedColorType::Rgba8) {
 +                    eprintln!("could not write {}, {error}", path.display());
 +                }
@@ -14044,7 +14075,7 @@ index 301e984..7134867 100644
      let elapsed = start.elapsed();
      println!("{outcome:?} after {ran} frames in {elapsed:.2?}");
      println!(
-@@ -345,6 +1032,44 @@ fn run_headless(system: &mut System, frames: u64) {
+@@ -345,6 +1037,44 @@ fn run_headless(system: &mut System, frames: u64) {
      }
  }
  
@@ -14089,7 +14120,7 @@ index 301e984..7134867 100644
  /// a game being played
  struct Running {
      system: System,
-@@ -388,12 +1113,79 @@ impl Running {
+@@ -388,12 +1118,79 @@ impl Running {
      }
  }
  
@@ -14169,7 +14200,7 @@ index 301e984..7134867 100644
      linked: Option<Linked>,
      /// what the program built on Zakuro shows over the game, and the line it keeps in the corner now
      overlay: Option<Box<dyn GameOverlay>>,
-@@ -425,6 +1217,25 @@ struct App {
+@@ -425,6 +1222,25 @@ struct App {
      top_shape: settings::TopShape,
      /// the left button is down, and where the pointer is, in window pixels
      mouse_down: bool,
@@ -14195,7 +14226,7 @@ index 301e984..7134867 100644
      /// where the pointer was when the right button went down, it tilts the console while held
      tilting_from: Option<(f32, f32)>,
      cursor: (f32, f32),
-@@ -467,6 +1278,34 @@ struct App {
+@@ -467,6 +1283,34 @@ struct App {
      wireless_reboot: Option<[u8; 16]>,
      /// the window was maximized when it went full screen, leaving full screen brings that back
      maximized_before_full_screen: bool,
@@ -14230,7 +14261,7 @@ index 301e984..7134867 100644
      /// the layout or the scale changed while the window was full screen, which kept its size,
      /// so leaving full screen fits the window to them
      resize_after_full_screen: bool,
-@@ -516,17 +1355,56 @@ fn skips_showing(playing: bool, behind: bool, waits: bool, skipped: u32) -> bool
+@@ -516,17 +1360,56 @@ fn skips_showing(playing: bool, behind: bool, waits: bool, skipped: u32) -> bool
  }
  
  /// what the player is told when the 3D can't be drawn on the GPU
@@ -14288,7 +14319,7 @@ index 301e984..7134867 100644
          let mut attributes = Window::default_attributes().with_title("Zakuro").with_inner_size(size);
          if let Some((x, y)) = self.options.at {
              attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
-@@ -547,11 +1425,13 @@ impl ApplicationHandler for App {
+@@ -547,11 +1430,13 @@ impl ApplicationHandler for App {
          match backend {
              Ok((window, mut backend)) => {
                  log::info!("presenting with the {} backend", backend.name());
@@ -14303,7 +14334,7 @@ index 301e984..7134867 100644
                  self.gui = Some(Gui::new(&window));
                  self.window = Some(window);
                  self.backend = Some(backend);
-@@ -568,7 +1448,35 @@ impl ApplicationHandler for App {
+@@ -568,7 +1453,35 @@ impl ApplicationHandler for App {
          }
      }
  
@@ -14339,7 +14370,7 @@ index 301e984..7134867 100644
          // Tab is fast forward while a game runs, not a key for moving the UI's focus around
          let (tab, repeat) = match &event {
              WindowEvent::KeyboardInput { event, .. } => (event.physical_key == PhysicalKey::Code(KeyCode::Tab), event.repeat),
-@@ -601,6 +1509,9 @@ impl ApplicationHandler for App {
+@@ -601,6 +1514,9 @@ impl ApplicationHandler for App {
              WindowEvent::MouseInput { state, button, .. } => {
                  if button == MouseButton::Left {
                      self.mouse_down = state == ElementState::Pressed && !self.pointer_taken(consumed);
@@ -14349,7 +14380,7 @@ index 301e984..7134867 100644
                      self.touch();
                  }
                  if button == MouseButton::Right {
-@@ -620,63 +1531,436 @@ impl ApplicationHandler for App {
+@@ -620,57 +1536,430 @@ impl ApplicationHandler for App {
      }
  
      fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
@@ -14379,8 +14410,15 @@ index 301e984..7134867 100644
 -    /// the id of the running game, none w/o one or w/ the test pattern
 -    fn program_id(&self) -> Option<u64> {
 -        Some(self.game.as_ref()?.system.title.as_ref()?.program_id())
--    }
--
++    /// do the buttons on the touch screen show at all now, if not for a menu over them
++    fn touch_shown(&self) -> bool {
++        match self.settings.touch.show {
++            touch_pad::Show::On => true,
++            touch_pad::Show::Off => false,
++            touch_pad::Show::Auto => cfg!(target_os = "android") && !self.pad_used,
++        }
+     }
+ 
 -    /// the console's settings for a game, from the command line and the settings it plays w/
 -    fn config(&self, settings: &Settings) -> Config {
 -        let interpret = self.options.interpreter || !settings.recompiled;
@@ -14405,33 +14443,6 @@ index 301e984..7134867 100644
 -            console_id: settings.console_id,
 -            slider_3d: settings.slider_3d(),
 -            ..Config::default()
-+    /// do the buttons on the touch screen show at all now, if not for a menu over them
-+    fn touch_shown(&self) -> bool {
-+        match self.settings.touch.show {
-+            touch_pad::Show::On => true,
-+            touch_pad::Show::Off => false,
-+            touch_pad::Show::Auto => cfg!(target_os = "android") && !self.pad_used,
-         }
-     }
- 
--    /// starts what the command line asks for, the test pattern or a game
--    fn start(&mut self) {
--        if self.options.test_pattern {
--            // the test pattern has no CPU program to run, paused keeps just presenting what's there
--            let system = paint_test_pattern(self.config(&self.settings));
--            self.game = Some(Running::new(system, PathBuf::new(), "test pattern".to_owned()));
--            self.paused = true;
--        } else if let Some(rom) = self.options.rom.clone() {
--            if let Err(error) = self.play(Path::new(&rom)) {
--                eprintln!("zakuro: {error}");
--                std::process::exit(1);
--            }
--            if let (Some(file), Some(game)) = (self.options.state_load.clone(), &mut self.game) {
--                // a state that doesn't load leaves the game booting as usual
--                match std::fs::read(&file).map_err(|error| error.to_string()).and_then(|bytes| game.system.load_state(&bytes)) {
--                    Ok(()) => println!("zakuro: state loaded"),
--                    Err(error) => println!("zakuro: state not loaded, {error}"),
--                }
 +    /// where they go this frame, and the part of the window that leaves the screens
 +    fn place_touch_pad(&mut self) {
 +        let Some(window) = &self.window else { return };
@@ -14458,13 +14469,25 @@ index 301e984..7134867 100644
 +                self.fingers.retain(|(_, finger)| *finger != Finger::Pad);
 +            }
 +            return;
-+        }
+         }
 +        let (top, bottom) = layout(size.width, size.height, screens, self.shown_orientation().screen_orientation(), self.shown_top_width(), self.active.integer_scale);
 +        let map = self.remaster.as_ref().is_some_and(|remaster| remaster.profile.remaster.iter().any(|choice| choice.key == "minimap"));
 +        self.menus.minimap_edge = top.filter(|_| !upright).map(|top| (top.x + top.width) / width);
 +        self.touch_places = Some(touch_pad::Places::new(width, height, bottom, &self.settings.touch, map));
-+    }
-+
+     }
+ 
+-    /// starts what the command line asks for, the test pattern or a game
+-    fn start(&mut self) {
+-        if self.options.test_pattern {
+-            // the test pattern has no CPU program to run, paused keeps just presenting what's there
+-            let system = paint_test_pattern(self.config(&self.settings));
+-            self.game = Some(Running::new(system, PathBuf::new(), "test pattern".to_owned()));
+-            self.paused = true;
+-        } else if let Some(rom) = self.options.rom.clone() {
+-            if let Err(error) = self.play(Path::new(&rom)) {
+-                eprintln!("zakuro: {error}");
+-                std::process::exit(1);
+-            }
 +    /// is the window a phone's held upright, w/ the touch controls under the screens
 +    fn upright(&self) -> bool {
 +        let upright = self.window.as_ref().is_some_and(|window| window.inner_size().height > window.inner_size().width);
@@ -14825,16 +14848,10 @@ index 301e984..7134867 100644
 +                eprintln!("zakuro: {error}");
 +                std::process::exit(1);
 +            }
-+            if let (Some(file), Some(game)) = (self.options.state_load.clone(), &mut self.game) {
-+                // a state that doesn't load leaves the game booting as usual
-+                match std::fs::read(&file).map_err(|error| error.to_string()).and_then(|bytes| game.system.load_state(&bytes)) {
-+                    Ok(()) => println!("zakuro: state loaded"),
-+                    Err(error) => println!("zakuro: state not loaded, {error}"),
-+                }
-             }
-         }
-         if self.options.profile {
-@@ -689,6 +1973,9 @@ impl App {
+             if let (Some(file), Some(game)) = (self.options.state_load.clone(), &mut self.game) {
+                 // a state that doesn't load leaves the game booting as usual
+                 match std::fs::read(&file).map_err(|error| error.to_string()).and_then(|bytes| game.system.load_state(&bytes)) {
+@@ -689,6 +1978,9 @@ impl App {
      /// starts the game at path in place of any other, w/ what it has of its own in the settings
      fn play(&mut self, path: &Path) -> Result<(), String> {
          // the old game and what it holds on the GPU go first, its sound too, and the overlay's line about it
@@ -14844,7 +14861,7 @@ index 301e984..7134867 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(audio) = &self.audio {
-@@ -701,9 +1988,21 @@ impl App {
+@@ -701,9 +1993,21 @@ impl App {
          let known = self.library.games.iter().find(|game| game.path == path && game.problem.is_none()).map(|game| game.program_id);
          let program_id = known.or_else(|| Some(zakuro_fs::Title::load(path).ok()?.program_id()));
          self.active = self.settings.for_game(program_id);
@@ -14866,7 +14883,7 @@ index 301e984..7134867 100644
          }
          self.apply_layout();
          started
-@@ -724,6 +2023,10 @@ impl App {
+@@ -724,6 +2028,10 @@ impl App {
              config.dlc = dlc.into_iter().map(|dlc| dlc.path).collect();
              config.dlp_child = dlp_child.map(|child| child.path);
          }
@@ -14877,7 +14894,7 @@ index 301e984..7134867 100644
          // a recording starts the clock at a known time, for playing it back
          let record = std::env::var_os("ZAKURO_RECORD").map(PathBuf::from);
          let clock = zakuro_core::memory::config::host_clock();
-@@ -753,6 +2056,8 @@ impl App {
+@@ -753,6 +2061,8 @@ impl App {
              .or_else(|| Some(library::Smdh::parse(system.title.as_ref()?.exefs_file("icon")?)?.name).filter(|name| !name.is_empty()))
              .or_else(|| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
              .unwrap_or_default();
@@ -14886,7 +14903,7 @@ index 301e984..7134867 100644
          let mut game = Running::new(system, path.to_owned(), name);
          game.replay = replay;
          if let Some(record) = record {
-@@ -798,6 +2103,9 @@ impl App {
+@@ -798,6 +2108,9 @@ impl App {
      }
  
      fn back_to_library(&mut self) {
@@ -14896,7 +14913,7 @@ index 301e984..7134867 100644
          self.game = None;
          self.overlay_corner = None;
          if let Some(room) = &self.room {
-@@ -810,6 +2118,7 @@ impl App {
+@@ -810,6 +2123,7 @@ impl App {
          self.keyboard.release();
          // what the game had of its own goes w/ it
          self.active = self.settings.clone();
@@ -14904,7 +14921,7 @@ index 301e984..7134867 100644
          self.apply_layout();
      }
  
-@@ -822,6 +2131,7 @@ impl App {
+@@ -822,6 +2136,7 @@ impl App {
          }
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -14912,7 +14929,7 @@ index 301e984..7134867 100644
          self.apply_layout();
      }
  
-@@ -847,6 +2157,45 @@ impl App {
+@@ -847,6 +2162,45 @@ impl App {
              // fast forward while it's held
              self.fast_forward_key = pressed && self.game.is_some();
          }
@@ -14958,7 +14975,7 @@ index 301e984..7134867 100644
          if pressed && !event.repeat {
              match code {
                  KeyCode::Escape if self.game.is_some() => {
-@@ -863,6 +2212,10 @@ impl App {
+@@ -863,6 +2217,10 @@ impl App {
                  KeyCode::F11 => self.toggle_fullscreen(),
                  KeyCode::F5 if self.game.is_some() => self.save_state(),
                  KeyCode::F8 if self.game.is_some() => self.load_state(),
@@ -14969,7 +14986,7 @@ index 301e984..7134867 100644
                  _ => {}
              }
          }
-@@ -882,12 +2235,56 @@ impl App {
+@@ -882,12 +2240,56 @@ impl App {
  
      /// takes in the controllers' buttons, a binding waiting for one takes it, and Home opens and closes the menu over the game
      fn poll_gamepads(&mut self) {
@@ -15026,7 +15043,7 @@ index 301e984..7134867 100644
              } else if button == gilrs::Button::Mode && self.game.is_some() {
                  self.menus.menu_open = !self.menus.menu_open;
                  self.keyboard.release();
-@@ -895,6 +2292,37 @@ impl App {
+@@ -895,6 +2297,37 @@ impl App {
          }
      }
  
@@ -15064,7 +15081,7 @@ index 301e984..7134867 100644
      /// is the pointer busy w/ something other than the game
      fn pointer_taken(&self, consumed: bool) -> bool {
          consumed || self.game.is_none() || self.menus.menu_open || self.gui.as_ref().is_some_and(Gui::wants_pointer)
-@@ -904,7 +2332,10 @@ impl App {
+@@ -904,7 +2337,10 @@ impl App {
      fn touch(&mut self) {
          let Some(window) = &self.window else { return };
          let size = window.inner_size();
@@ -15076,7 +15093,7 @@ index 301e984..7134867 100644
          // w/ the top screen alone there's nothing to touch
          let Some(bottom) = bottom else {
              self.keyboard.touch(None);
-@@ -915,12 +2346,16 @@ impl App {
+@@ -915,12 +2351,16 @@ impl App {
          let inside = x >= 0.0 && y >= 0.0 && x < bottom.width && y < bottom.height;
          self.keyboard.touch((self.mouse_down && inside).then(|| {
              let (u, v) = (x / bottom.width, y / bottom.height);
@@ -15094,7 +15111,7 @@ index 301e984..7134867 100644
              (((u * 320.0) as u16).min(319), ((v * 240.0) as u16).min(239))
          }));
      }
-@@ -960,6 +2395,7 @@ impl App {
+@@ -960,6 +2400,7 @@ impl App {
      }
  
      fn apply_volume(&self) {
@@ -15102,7 +15119,7 @@ index 301e984..7134867 100644
          if let Some(audio) = &self.audio {
              audio.set_volume(if self.settings.mute { 0.0 } else { self.settings.volume });
          }
-@@ -969,6 +2405,7 @@ impl App {
+@@ -969,6 +2410,7 @@ impl App {
      fn apply_settings(&mut self) {
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -15110,7 +15127,7 @@ index 301e984..7134867 100644
          if let Some(game) = &mut self.game {
              if game.system.gpu.interpolates() != self.active.frame_interpolation {
                  let on = game.system.set_interpolation(self.active.frame_interpolation);
-@@ -1036,12 +2473,25 @@ impl App {
+@@ -1036,12 +2478,25 @@ impl App {
          }
      }
  
@@ -15136,7 +15153,7 @@ index 301e984..7134867 100644
          }
          let scale = if self.options.scale.is_none() { self.active.scale.max(1) } else { self.scale };
          if scale != self.scale || self.active.layout != self.layout || self.active.orientation != self.orientation || self.active.top_shape != self.top_shape {
-@@ -1049,8 +2499,9 @@ impl App {
+@@ -1049,8 +2504,9 @@ impl App {
              self.layout = self.active.layout;
              self.orientation = self.active.orientation;
              self.top_shape = self.active.top_shape;
@@ -15147,7 +15164,7 @@ index 301e984..7134867 100644
                  backend.set_orientation(self.orientation.screen_orientation());
              }
              // a full screen or maximized window keeps its size, resizing it would take it out of that, full screen fits it on leaving
-@@ -1193,6 +2644,12 @@ impl App {
+@@ -1193,6 +2649,12 @@ impl App {
                      let folder = zakuro_core::mods::dir(data_dir, program_id);
                      let made = std::fs::create_dir_all(folder.join("romfs")).and_then(|()| std::fs::create_dir_all(folder.join("textures")));
                      match made {
@@ -15160,7 +15177,7 @@ index 301e984..7134867 100644
                          Ok(()) => show_folder(&folder),
                          Err(error) => self.menus.message = Some(format!("The mods folder can't be made: {error}")),
                      }
-@@ -1205,6 +2662,21 @@ impl App {
+@@ -1205,6 +2667,21 @@ impl App {
                  }
              }
              Action::CancelWaiting => self.waiting.clear(),
@@ -15182,7 +15199,7 @@ index 301e984..7134867 100644
              Action::ChooseFolder => {
                  if let Some(folder) = rfd::FileDialog::new().set_title("Where your games are").pick_folder() {
                      self.settings.games = Some(folder.clone());
-@@ -1227,6 +2699,7 @@ impl App {
+@@ -1227,6 +2704,7 @@ impl App {
                  }
                  self.dlp_own = None;
              }
@@ -15190,7 +15207,7 @@ index 301e984..7134867 100644
              Action::ChooseCameraPicture => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the cameras")
-@@ -1238,6 +2711,7 @@ impl App {
+@@ -1238,6 +2716,7 @@ impl App {
                      self.apply_settings();
                  }
              }
@@ -15198,7 +15215,7 @@ index 301e984..7134867 100644
              Action::ChooseBackground => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the library")
-@@ -1321,6 +2795,10 @@ impl App {
+@@ -1321,6 +2800,10 @@ impl App {
                      }
                  }
              }
@@ -15209,7 +15226,7 @@ index 301e984..7134867 100644
              Action::Quit => event_loop.exit(),
              Action::Settings => self.apply_settings(),
              Action::Keyboard(text, button) => {
-@@ -1341,8 +2819,13 @@ impl App {
+@@ -1341,8 +2824,13 @@ impl App {
              self.next_frame = now;
          }
          self.library.poll();
@@ -15223,7 +15240,7 @@ index 301e984..7134867 100644
          // a room that went away takes the game's local wireless w/ it
          if self.room.as_ref().is_some_and(|room| !room.open()) {
              self.leave_room();
-@@ -1352,12 +2835,39 @@ impl App {
+@@ -1352,12 +2840,39 @@ impl App {
  
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
@@ -15267,7 +15284,7 @@ index 301e984..7134867 100644
          if fast {
              // the output waits out fast forward instead of running dry
              if let Some(audio) = &self.audio {
-@@ -1384,8 +2894,12 @@ impl App {
+@@ -1384,8 +2899,12 @@ impl App {
          }
  
          self.next_frame += FRAME_TIME;
@@ -15281,7 +15298,7 @@ index 301e984..7134867 100644
                  // n frames in one frame's time, never more than a frame behind
                  Some(times) => (self.next_frame - FRAME_TIME + FRAME_TIME / times).max(Instant::now() - FRAME_TIME),
                  // nothing to wait for
-@@ -1424,7 +2938,13 @@ impl App {
+@@ -1424,7 +2943,13 @@ impl App {
              }
              if let Some(window) = &self.window {
                  let title = match &self.game {
@@ -15296,7 +15313,7 @@ index 301e984..7134867 100644
                      None => "Zakuro".to_owned(),
                  };
                  window.set_title(&title);
-@@ -1443,19 +2963,168 @@ impl App {
+@@ -1443,19 +2968,168 @@ impl App {
  
      /// runs one frame of the game
      fn emulate(&mut self) {
@@ -15467,7 +15484,7 @@ index 301e984..7134867 100644
          // the overlay reads the game the program was built on, not another one its library opened
          let ours = self.linked.as_ref().is_none_or(|linked| game.system.title.as_ref().is_some_and(|title| title.program_id() == linked.program_id()));
          if let Some(overlay) = self.overlay.as_mut().filter(|_| ours) {
-@@ -1611,6 +3280,11 @@ impl App {
+@@ -1611,6 +3285,11 @@ impl App {
      fn save_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -15479,7 +15496,7 @@ index 301e984..7134867 100644
          let Some(game) = &mut self.game else { return };
          let started = Instant::now();
          let saved = game.system.save_state().and_then(|bytes| {
-@@ -1622,6 +3296,8 @@ impl App {
+@@ -1622,6 +3301,8 @@ impl App {
          });
          match saved {
              Ok(()) => {
@@ -15488,7 +15505,7 @@ index 301e984..7134867 100644
                  log::info!("saved the state to {} in {:?}", path.display(), started.elapsed());
                  self.menus.toast = Some((format!("Saved to slot {slot}"), Instant::now()));
              }
-@@ -1635,17 +3311,25 @@ impl App {
+@@ -1635,17 +3316,25 @@ impl App {
      fn load_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -15516,7 +15533,7 @@ index 301e984..7134867 100644
                  self.menus.menu_open = false;
                  // the overlay's line was about the memory b4, the next frame gives the one about the state
                  self.overlay_corner = None;
-@@ -1658,6 +3342,859 @@ impl App {
+@@ -1658,6 +3347,859 @@ impl App {
          self.next_frame = Instant::now();
      }
  
@@ -16376,7 +16393,7 @@ index 301e984..7134867 100644
      /// the file of the running game's cheats
      fn cheats_path(&self) -> Option<PathBuf> {
          let program_id = self.game.as_ref()?.system.title.as_ref()?.program_id();
-@@ -1683,6 +4220,7 @@ impl App {
+@@ -1683,6 +4225,7 @@ impl App {
              .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
              .map(ago);
          let program_id = self.program_id();
@@ -16384,7 +16401,7 @@ index 301e984..7134867 100644
          let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
          let show_fps = self.settings.show_fps;
          let game = self.game.as_ref().map(|game| (game.name.clone(), game.fps, game.system.recompiled.is_some()));
-@@ -1701,6 +4239,8 @@ impl App {
+@@ -1701,6 +4244,8 @@ impl App {
              game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
          });
          let corner = self.overlay_corner.clone().filter(|_| game.is_some());
@@ -16393,7 +16410,7 @@ index 301e984..7134867 100644
          let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);
          let mut actions = Vec::new();
          let overlay = gui.frame(window, |ui| {
-@@ -1711,7 +4251,11 @@ impl App {
+@@ -1711,7 +4256,11 @@ impl App {
                          menus::corner(ui.ctx(), text);
                      }
                  }
@@ -16406,7 +16423,7 @@ index 301e984..7134867 100644
              }
              let own = program_id.is_some_and(|id| settings.has_own(id));
              actions.extend(menus.settings(ui.ctx(), settings, own));
-@@ -1725,6 +4269,12 @@ impl App {
+@@ -1725,6 +4274,12 @@ impl App {
              if let Some(request) = &keyboard {
                  actions.extend(menus.keyboard(ui.ctx(), request));
              }
@@ -16419,7 +16436,7 @@ index 301e984..7134867 100644
              actions.extend(menus.compiler_offer(ui.ctx()));
              menus.message(ui.ctx());
          });
-@@ -1833,6 +4383,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
+@@ -1833,6 +4388,11 @@ fn shown_right(system: &mut System) -> Option<(zakuro_core::Screen, Option<GpuSc
  /// keeps the renderer kind referenced even when a backend feature is off
  const _: RendererKind = RendererKind::Software;
  
@@ -16431,7 +16448,7 @@ index 301e984..7134867 100644
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -1848,3 +4403,40 @@ mod tests {
+@@ -1848,3 +4408,40 @@ mod tests {
          assert!(!skips_showing(false, true, true, 0), "paused");
      }
  }
