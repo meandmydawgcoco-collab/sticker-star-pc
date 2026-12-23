@@ -3,6 +3,10 @@
 Everything here lives in Zakuro's in-game menu: **click the left stick** on a controller, or press **F2** on a
 keyboard. Switch tabs with LB/RB (Q/E or Page Up/Down on a keyboard), move with the D-pad, the left stick or
 the arrows (hold to go faster), change a row with left / right, pick or open with A (Enter), go back with B (Esc).
+The other menu (**Esc**, or the Home button on a controller) works with a controller too: D-pad or left stick to move,
+A to pick, B to go back. **Restart the program** there, or Display > **Restart the game** in the F2 menu, closes the game and
+starts it again, for settings that wait for the next start. Save in the game first.
+
 Settings are saved per game in
 `%APPDATA%\zakuro\qol\00040000000A5F00-*.toml`.
 
@@ -57,7 +61,10 @@ The first page has the Style, a page for each kind of option, and a few rows use
 | Row | Choices | Remaster default | What it does |
 | --- | --- | --- | --- |
 | One-screen layout | Off / On | On | Needs Display > Smart layout. One 16:9 picture: a small corner map out of battle; in battle the sticker album is a panel at the top middle, over the sky. |
-| Album while exploring | Shown / On tap | On tap | With the one-screen layout: out of battle the album corner is hidden, and shows for 4 seconds after you tap the screen or press SELECT or START. Menus and battles as before. |
+| Album while exploring | Shown / On tap | On tap | With the one-screen layout: out of battle the album corner is hidden, and shows for 4 seconds after you tap the screen or press SELECT or START; press it again to hide it. Menus and battles as before. |
+| Small screen: place | Top left / Top right / Bottom left / Bottom right / Center | Top left | With the one-screen layout: where the album or map shows while exploring. The mini map uses the top right corner. |
+| Small screen: size | Small / Medium / Large / Very large | Small | How big it is while exploring. In battle the album panel keeps its own size. |
+| D-pad moves Mario | Off / On | Off | The D-pad works like the left stick while exploring. While the album is open or shows, it moves around in the album as before. |
 | Controller rumble | Off / Light / Strong | Light | Rumble on a block, a counter, a hit you take, a win and a new sticker. |
 | Hold START for 4x speed | Off / On | On | Holding START a third of a second runs the game 4 times as fast while held; a shorter press is START as always (given to the game when you let go). |
 | Pause while this menu is open | Off / On | On | The game waits while you're in the menu. |
