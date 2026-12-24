@@ -106,7 +106,7 @@ you only, so please don't share it. Fast 3D needs Vulkan 1.1 or newer.
 **Touch controls:** the joystick is at the bottom left, A B X Y at the bottom right, L, R and LT / RT (which enemy to hit)
 along the top, Start and Select below. One button opens the Remaster menu, the one with the map shows or hides the mini map.
 The bottom screen is the 3DS's touch screen: tap and drag stickers right on it. Turn the phone sideways for a bigger
-picture. In the Remaster menu, **Display → Touch controls** changes their size and opacity, makes the joystick fixed or
+picture. In the Remaster menu, **Display → Screens → Touch controls** changes their size and opacity, makes the joystick fixed or
 floating, sets its reach and dead zone, or hides it all. They hide by themselves while you use a controller.
 
 ### macOS (untested)
