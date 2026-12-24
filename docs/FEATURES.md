@@ -161,3 +161,9 @@ Sticker Star has no debug symbols to lean on, so the remaster reads two things:
   music each have their own file. This is how battles, wins, perfect wins and bosses are found.
 - **Memory.** Coins, HP, max HP and the current area (Decalburg, World 1-6) sit at fixed places in
   the game's save data in memory; who's fighting comes from the game's own table of fighters.
+
+## Where the settings are in the F2 menu (since v1.1.19)
+
+- **Remaster**: Style, My presets, Screen and controls (with the Mini map), Saves and new game, Mods and randomizer (with Battle, Rewards and stickers, Game speed and Fast text), Restart the game, Exit.
+- **Display**: Picture (3D sharpness, brightness, gamma, HDR, pixel textures, V-Sync), Screens (layout, widescreen, bottom screen, touch controls), Sound (volume, speaker bass cut), Program and debug (FPS, title bar details, looking for new versions).
+- **My presets**: six places to keep all of the Remaster and Display settings under a name, to go back to with one press.
