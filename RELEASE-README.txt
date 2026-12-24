@@ -29,7 +29,7 @@ Controls: your controller works like the 3DS's buttons.
   Esc or the Home button ..... Zakuro's menu
   F11 ........................ full screen on / off
 
-To play the game exactly as it shipped: Remaster tab, Style, "Original game".
+To play the game exactly as it shipped: Remaster tab, Settings presets, "Original game".
 
 Portable mode (keep everything in this folder, nothing in AppData on C:):
   Make a new folder named "portable" (or an empty file named "portable.txt") next to zakuro.exe, then start

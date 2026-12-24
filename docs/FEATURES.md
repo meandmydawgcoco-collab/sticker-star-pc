@@ -12,12 +12,12 @@ Settings are saved per game in
 
 ## Remaster tab
 
-The first page has the Style, a page for each kind of option, and a few rows used all the time. **A** opens a page,
+The first page has the Settings presets, a page for each kind of option, and a few rows used all the time. **A** opens a page,
 **B** goes back.
 
 | Row | Choices | Remaster default | What it does |
 | --- | --- | --- | --- |
-| Style | Original game / Remaster / Custom | Remaster | **Original game** turns every option below off: the game plays exactly as it shipped. **Remaster** puts the recommended values back. Changing any row makes it Custom. |
+| Settings presets | Remaster (recommended) / Original game / six of your own | Remaster | **Original game** turns every option below off: the game plays exactly as it shipped. **Remaster** puts the recommended values back. The six others keep all of the Remaster and Display settings under a name of yours. The row shows the one in use, with "(changed)" once something is different, or Custom when it was never saved. |
 | Game speed | 1x–4x | 1x | The whole game, all the time. |
 | Fast text | Off / On | Off | Speeds the game up while a speech box is on screen. Works with and without the TTYD pack. |
 | Stuck? Back to the room's entrance | | | Puts Mario back where he came into the room he's in. Not a cheat. |
@@ -63,7 +63,7 @@ The first page has the Style, a page for each kind of option, and a few rows use
 | One-screen layout | Off / On | On | Needs Display > Screens > Smart layout. One 16:9 picture: a small corner map out of battle; in battle the sticker album is a panel at the top middle, over the sky. |
 | Album while exploring | Shown / On tap | On tap | With the one-screen layout: out of battle the album corner is hidden, and shows for a while after you tap the screen or press SELECT or START; press it again to hide it. It also shows as long as the game's album is open (X), and steps aside while a sticker's description (Y) is up. With the album open, LT / RT (ZL / ZR) change its tabs. |
 | Small screen: stays for | 2 s / 4 s / 8 s / 15 s / 30 s / Until I hide it | 4 s | How long it stays after a tap, SELECT or START. |
-| Small screen: place | Top left / Top right / Bottom left / Bottom right / Center | Top left | With the one-screen layout: where the album or map shows while exploring. The mini map uses the top right corner. |
+| Small screen: place | Top left / Top right / Bottom left / Bottom right / Center / Bottom center | Top left | With the one-screen layout: where the album or map shows while exploring. The mini map uses the top right corner. |
 | Small screen: size | Small / Medium / Large / Very large | Small | How big it is while exploring. In battle the album panel keeps its own size. |
 | D-pad moves Mario | Off / On | Off | The D-pad works like the left stick while exploring and on the World Map. While the album is open or shows, it moves around in the album as before. |
 | Controller rumble | Off / Light / Strong | Light | Rumble on a block, a counter, a hit you take, a win and a new sticker. |
@@ -164,6 +164,10 @@ Sticker Star has no debug symbols to lean on, so the remaster reads two things:
 
 ## Where the settings are in the F2 menu (since v1.1.19)
 
-- **Remaster**: Style, My presets, Screen and controls (with the Mini map), Saves and new game, Mods and randomizer (with Battle, Rewards and stickers, Game speed and Fast text), Restart the game, Exit.
-- **Display**: Picture (3D sharpness, brightness, gamma, HDR, pixel textures, V-Sync), Screens (layout, widescreen, bottom screen, touch controls), Sound (volume, speaker bass cut), Program and debug (FPS, title bar details, looking for new versions).
-- **My presets**: six places to keep all of the Remaster and Display settings under a name, to go back to with one press.
+- **Remaster**: Settings presets, Screen and controls (with the Mini map), Saves and new game, Mods and randomizer (with Battle, Rewards and stickers, Game speed and Fast text), Restart the game, Exit.
+- **Display**: Picture (3D sharpness, brightness, gamma, HDR, pixel textures, V-Sync), Screens (layout, widescreen, bottom screen, touch controls), Sound (volume, speaker bass cut), Program and debug (FPS, title bar details, controller messages, looking for new versions), Controls (since v1.1.20: every key and controller button, hiding the mouse pointer while a controller is used).
+- **Settings presets** (Style and My presets until v1.1.19): Remaster, Original game, and six places to keep all of the Remaster and Display settings under a name, to go back to with one press.
+
+## The title screen with one screen (since v1.1.20)
+
+With Display > Screens > **Layout** on "Top screen only", the title and the file select fill the window with the top screen and show the touch screen small at the bottom center, with the smart layout on or off. "Small screen: size" sets its size (Medium at least, so the files can be read). Once a file is loaded, the layout is your own again.

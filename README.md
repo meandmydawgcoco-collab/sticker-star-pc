@@ -43,8 +43,8 @@ retry, autosave, a cheat menu, a list of what's left to find, and achievements.
 
 ## The original game is always one setting away
 
-**Click the left stick** while playing (or press **F2**), open the **Remaster** tab and set **Style** to
-**Original game**. Every change turns off and the game plays exactly as it shipped. Mods can be
+**Click the left stick** while playing (or press **F2**), open the **Remaster** tab, then **Settings presets**,
+and pick **Original game**. Every change turns off and the game plays exactly as it shipped. Mods can be
 switched off there too.
 
 ## What it adds

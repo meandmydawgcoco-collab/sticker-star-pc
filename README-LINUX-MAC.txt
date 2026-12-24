@@ -37,7 +37,7 @@ Controls: your controller works like the 3DS's buttons.
   LT / RT in battle .......... choose which enemy your sticker hits
   Right stick up (or M) ...... mini map on / off
   Esc ........................ Zakuro's menu
-To play the game exactly as it shipped: Remaster tab, Style, "Original game".
+To play the game exactly as it shipped: Remaster tab, Settings presets, "Original game".
 
 For an Android phone: the app needs your game's "phone file" for full speed, which this makes (about 20 minutes):
   zakuro --recompile-for-android <your game> <a folder> --download-compiler
