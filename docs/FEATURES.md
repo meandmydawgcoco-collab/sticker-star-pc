@@ -165,9 +165,15 @@ Sticker Star has no debug symbols to lean on, so the remaster reads two things:
 ## Where the settings are in the F2 menu (since v1.1.19)
 
 - **Remaster**: Settings presets, Screen and controls (with the Mini map), Saves and new game, Mods and randomizer (with Battle, Rewards and stickers, Game speed and Fast text), Restart the game, Exit.
-- **Display**: Picture (3D sharpness, brightness, gamma, HDR, pixel textures, V-Sync), Screens (layout, widescreen, bottom screen, touch controls), Sound (volume, speaker bass cut), Program and debug (FPS, title bar details, controller messages, looking for new versions), Controls (since v1.1.20: every key and controller button, hiding the mouse pointer while a controller is used).
+- **Display**: Picture (3D sharpness, brightness, gamma, HDR, pixel textures, V-Sync), Screens (layout, widescreen, bottom screen, touch controls), Sound (volume, speaker bass cut), Program and debug (FPS, title bar details, looking for new versions), Controls (since v1.1.20: every key and controller button, hiding the mouse pointer while a controller is used), On-screen messages (since v1.1.21).
 - **Settings presets** (Style and My presets until v1.1.19): Remaster, Original game, and six places to keep all of the Remaster and Display settings under a name, to go back to with one press.
 
 ## The title screen with one screen (since v1.1.20)
 
 With Display > Screens > **Layout** on "Top screen only", the title and the file select fill the window with the top screen and show the touch screen small at the bottom center, with the smart layout on or off. "Small screen: size" sets its size (Medium at least, so the files can be read). Once a file is loaded, the layout is your own again.
+
+## Controllers and messages (since v1.1.21)
+
+- **Controller** (Display > Controls > Controller): Any, Xbox, PlayStation or Nintendo. Puts A, B, X and Y where that controller has them and calls the buttons by its names. Any (the usual one) and Nintendo keep the 3DS's places. Changing a button by hand afterwards still works.
+- **Pause** (same page): two controller buttons that pause the game together and go on again, like F1 on the keyboard: Y + RB, Select + RB, Select + LB or Select + Start. Off until you pick one.
+- **On-screen messages** (Display > On-screen messages): how long they stay (4 seconds), their size (100%), and the time between two (none: a new message takes the old one's place at once). Controller messages can be turned off there too.
